@@ -1,69 +1,94 @@
 # IdeaOps
 
-面向计算机专业小组的轻量级项目孵化与协作平台。前端为 Next.js 工作台，后端为 Go + Gin + SQLite。前端以静态导出的形式在编译期通过 `go:embed` 打进 Go 二进制，运行时只有一个进程、一个镜像，页面、API 与上传文件全部同源提供。
+面向计算机专业小组的轻量级项目孵化与协作平台。前端为 Next.js，后端为 Go + Gin + SQLite。静态前端通过 `go:embed` 编译进 Go 二进制，页面、API 与上传文件由同一个进程同源提供。
 
-## 已完成能力
+## 功能
 
-- 工作台总览：项目统计、健康度、团队动态和未读通知红点。
-- 项目看板：创意构思、可行性分析、开发中、已完成、已搁置五种状态；支持标签筛选、状态下拉移动和拖放移动。
-- 项目详情：负责人、成员、标签、Markdown 渲染与代码高亮、评论回复、AI 可行性分析。
-- 智能中心：AI 异步分析、评论触发回复、定时/手动增量文档、版本历史、真实红绿 Diff、Markdown 编辑器和图片上传。
-- 用户中心：真实 API 登录、标准 HS256 JWT、管理员路由 `/admin`、成员新建、禁用、密码重置和角色权限。
-- 集成中心：企业微信 Webhook、事件开关、真实测试推送、通知去重与重试、AI Prompt 模板管理。
-- 后端 API：SQLite 迁移/种子数据、项目/评论/AI/文档/成员/日志/上传/Webhook 接口，AI 可通过 OpenAI 兼容 API 接入。
-- 站内通知：AI 回复、评论回复、@ 提及、文档更新和项目状态变化。
+- 工作台总览：项目统计、阶段分布、健康度、标签和团队动态。
+- 独立项目看板 `/board`：五阶段拖拽、标签筛选、项目创建与详情。
+- 项目协作：资料编辑、成员分配、评论回复、`@AI` 分析、Markdown 文档与版本 Diff。
+- 项目权限：项目成员可编辑，仅管理员和创建者可删除；删除会清理关联讨论、文档和 AI 任务。
+- OpenAI 兼容 AI：自定义 API 地址、密钥、模型、Temperature、Token、超时和 Prompt，支持未保存配置测试。
+- AI 工作流：可选的新项目自动分析、定时增量文档、`@AI` 回复；异步任务记录真实状态和错误，不生成回退评分。
+- 成员管理：首个管理员由环境变量创建，其他账号由管理员创建，支持角色、禁用和密码重置。
+- 工作区设置：名称、描述、成员创建权限、上传大小和文档任务间隔均可在页面配置。
+- 界面体验：明暗主题跟随系统并记忆选择，支持移动端导航和应用内删除确认。
+- 企业微信 Webhook：事件开关、测试推送、去重和重试。
+- 安全与审计：HS256 JWT、可配置会话有效期、bcrypt 密码、自助改密、密码变更后撤销旧令牌、实时权限校验和操作日志。
+- 通知与同步：通知按用户隔离并可点击直达项目；隐藏标签页暂停后台同步，恢复时立即刷新。
 
-## 本地运行
+## 首次配置
 
-所有环境配置统一放在项目根目录 `.env`。首次使用可复制模板并修改：
+所有环境配置统一位于根目录 `.env`：
 
 ```bash
 cp .env.example .env
 ```
 
+首次启动且数据库没有用户时，以下配置必填：
+
+```dotenv
+IDEAOPS_ADMIN_NAME=管理员
+IDEAOPS_ADMIN_EMAIL=admin@example.com
+IDEAOPS_ADMIN_PASSWORD=替换为至少8位的强密码
+IDEAOPS_JWT_SECRET=替换为长随机字符串
+```
+
+初始管理员只创建一次。后续修改这些变量不会重置现有账号；其他成员由管理员在“成员管理”中创建，没有默认密码。系统不预置项目、标签、评论、文档或通知。升级旧演示数据库时，仅移除原版本明确写入的演示账号和 `p-1` 至 `p-3` 演示项目，普通业务数据保留。
+
+## 本地运行
+
 ### 前后端一体（推荐）
 
 ```bash
-make build   # 前端静态导出 → 拷入 server/web/dist → go build
-make run     # make build 后运行 bin/ideaops
+make build
+make run
 ```
 
-产物是单个二进制 `bin/ideaops`，默认监听 `http://localhost:8080`，同时提供页面、`/api/*` 和 `/uploads/*`，数据库保存到 `data/ideaops.db`。`make test` 运行 Go 单测，`make clean` 清理构建产物。
+访问 `http://localhost:8080`。`make build` 会完成前端静态导出、拷入 `server/web/dist` 并生成 `bin/ideaops`；数据库默认保存到 `data/ideaops.db`。
 
-> 直接 `go build ./server` 只会嵌入 `server/web/dist` 中已有的内容；没执行过 `make frontend` 时该目录只有占位文件，页面会提示先构建前端。
+直接 `go build ./server` 只会嵌入 `server/web/dist` 已有内容。需要最新页面时先执行 `make frontend`。
 
-### 前后端分别开发
+### 分别开发
 
 ```bash
+# 终端一
 cd ideaops-web
 pnpm install
 pnpm dev
-```
 
-打开 `http://localhost:3000`。如果端口被占用，Next.js 会自动选择下一个端口。另一个终端启动 API：
-
-```bash
-go test ./...
+# 终端二
 go run ./server
 ```
 
-默认监听 `http://localhost:8080`。可通过 `PORT`、`IDEAOPS_DB` 和 `IDEAOPS_JWT_SECRET` 环境变量覆盖配置。前端开发服务器会自动读取根目录 `.env`，并使用其中的 `WEB_DEV_PORT` 和 `API_PROXY_URL` 把 `/api`、`/uploads` 代理到 Go 服务；Go 服务启动时也会自动加载同一份 `.env`。
+前端默认监听 `3000`，API 默认监听 `8080`。Next.js 开发服务使用 `API_PROXY_URL` 代理 `/api` 和 `/uploads`。
 
-演示管理员账号：`linmo@ideaops.local` / `demo`。
-普通成员账号：`zhouning@ideaops.local` / `demo`。
+## AI 配置
 
-主要配置项：
+在管理员账号的“系统设置 → AI 服务”中填写：
 
-- `PORT`：监听端口，默认 `8080`；一体化二进制同时用它提供页面和 API。
-- `WEB_DEV_PORT`：本地前端开发端口，默认 `3000`。
-- `IDEAOPS_DB`、`IDEAOPS_UPLOAD_DIR`：本地数据库与上传目录。
-- `IDEAOPS_JWT_SECRET`：JWT 签名密钥，生产环境必须更换。
-- `CORS_ORIGIN`、`GIN_MODE`：API 跨域来源与 Gin 运行模式；同源部署时无需配置 CORS。
-- `AI_API_URL`、`AI_API_KEY`、`AI_MODEL`：OpenAI 兼容 Chat Completions 配置；留空时使用本地回退分析。
-- `DOC_JOB_INTERVAL`：定时文档任务间隔，默认 `24h`。
-- `API_PROXY_URL`：仅 `pnpm dev` 使用的 Next.js 开发代理地址。
-- `APP_PORT`：Docker Compose 对外端口，映射到容器内 `8080`。
-- `GOPROXY`：`docker compose build` 使用的 Go 模块代理，默认 `https://goproxy.cn,direct`。
+- API 地址：如 `https://api.openai.com/v1`，也支持完整的 `/chat/completions` 地址。
+- API Key：保存后不会回传浏览器；留空表示保留原密钥，可勾选清除。
+- 模型：如 `gpt-4o-mini`、`deepseek-chat` 或本地 OpenAI 兼容服务提供的模型名；可通过标准 `GET /models` 拉取列表后选择，也可手动输入。
+- 请求参数：Temperature、最大输出 Token 和 5–180 秒超时。
+- Prompt：系统、可行性分析和文档生成模板。
+
+“测试当前配置”直接测试表单中的内容，无需先保存。测试与正式调用均使用 OpenAI 兼容 Chat Completions。分析模型需返回包含 `score`、`label`、`comment` 的 JSON；文档模型需返回包含 `content`、`summary` 的 JSON。请求失败、响应格式错误和超时都会显示在通知及“AI 任务”中。
+
+环境变量 `AI_API_URL`、`AI_API_KEY`、`AI_MODEL` 等仅作为新数据库的初始值。页面保存后的设置保存在 SQLite 中并立即生效。
+
+## 主要环境变量
+
+- `PORT`、`WEB_DEV_PORT`、`APP_PORT`：API、前端开发和 Docker 对外端口。
+- `IDEAOPS_DB`、`IDEAOPS_UPLOAD_DIR`：本地数据库和上传目录。
+- `IDEAOPS_JWT_SECRET`：JWT 签名密钥，生产环境必须设置强随机值。
+- `CORS_ORIGIN`、`GIN_MODE`：跨域来源和 Gin 模式。
+- `IDEAOPS_WORKSPACE_NAME`、`IDEAOPS_WORKSPACE_DESCRIPTION`：新数据库的工作区品牌。
+- `ALLOW_MEMBER_PROJECT_CREATE`、`UPLOAD_MAX_MB`、`DOC_JOB_INTERVAL`：新数据库的初始功能限制。
+- `IDEAOPS_SESSION_HOURS`：新数据库的登录有效期，默认 24 小时，可在工作区设置中调整为 1–720 小时。
+- `AI_*`：新数据库的初始模型服务与自动化设置。
+- `API_PROXY_URL`：仅前端开发代理使用。
+- `GOPROXY`：Docker 构建的 Go 模块代理。
 
 ## Docker Compose
 
@@ -71,28 +96,37 @@ go run ./server
 docker compose up --build
 ```
 
-只有一个 `ideaops` 服务：`server/Dockerfile` 先用 Node 生成前端静态产物并拷入 `server/web/dist`，再用 Go 把它编译进二进制，最终镜像只包含 `alpine` 和单个可执行文件。不再需要 Nginx，也不需要独立的 Node 前端容器。
+访问 `http://localhost:${APP_PORT}`，默认端口为 `80`。Compose 注入根目录 `.env`，SQLite 与上传文件保存在 `ideaops-data` 卷中。首次启动仍需在 `.env` 中配置初始管理员。
 
-Compose 会自动读取根目录 `.env`，并通过 `env_file` 注入。`IDEAOPS_DB_CONTAINER` 和 `IDEAOPS_UPLOAD_DIR_CONTAINER` 用于指定容器内路径。访问 `http://localhost:${APP_PORT}`，默认即 `http://localhost`。SQLite 数据库与上传图片保存在 `ideaops-data` 卷中。
+## 测试与检查
 
-首次构建需要访问容器镜像仓库、npm 与 Go 模块源。生产环境请设置强随机 `IDEAOPS_JWT_SECRET`，并按需配置 AI 相关环境变量。
+```bash
+make test
+cd ideaops-web && pnpm exec tsc --noEmit
+cd ideaops-web && pnpm build:static
+```
 
 ## API 入口
 
 - `POST /api/auth/login`
+- `POST /api/auth/password`
 - `GET /api/bootstrap`
-- `POST /api/projects/`
-- `PATCH /api/projects/{id}`
+- `POST /api/projects`
+- `GET|PATCH|DELETE /api/projects/{id}`
 - `POST /api/projects/{id}/comments`
 - `POST /api/projects/{id}/analyze`
 - `POST /api/projects/{id}/documents`
+- `POST /api/projects/{id}/documents/generate`
 - `GET|POST /api/admin/users`
 - `PATCH /api/admin/users/{id}`
+- `PUT /api/settings/workspace`
+- `PUT /api/settings/ai`
+- `POST /api/settings/ai/test`
+- `POST /api/settings/ai/models`
 - `PUT /api/settings/webhook`
 - `POST /api/settings/webhook/test`
-- `PUT /api/settings/ai`
 - `POST /api/uploads`
 - `GET /api/admin/logs`
 - `POST /api/admin/jobs/documents`
 
-除健康检查与登录接口外，API 使用 `Authorization: Bearer <token>` 鉴权。
+除健康检查与登录外，API 使用 `Authorization: Bearer <token>` 鉴权。

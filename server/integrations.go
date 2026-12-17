@@ -9,8 +9,21 @@ import (
 	"time"
 )
 
-func (s *Server) addNotification(title, detail, kind string, read bool) {
-	_, _ = s.db.Exec("INSERT INTO notifications(id,title,detail,time,read,type) VALUES(?,?,?,?,?,?)", fmt.Sprintf("n-%d", time.Now().UnixNano()), title, detail, "刚刚", read, kind)
+func (s *Server) addNotification(title, detail, kind string, read bool, projectIDs ...string) {
+	users, err := s.users()
+	if err != nil {
+		return
+	}
+	projectID := ""
+	if len(projectIDs) > 0 {
+		projectID = projectIDs[0]
+	}
+	for _, user := range users {
+		if !user.Active {
+			continue
+		}
+		_, _ = s.db.Exec("INSERT INTO notifications(id,user_id,project_id,title,detail,time,read,type) VALUES(?,?,?,?,?,?,?,?)", fmt.Sprintf("n-%d-%s", time.Now().UnixNano(), user.ID), user.ID, projectID, title, detail, "刚刚", read, kind)
+	}
 }
 
 func (s *Server) audit(actor, action, target, detail string) {

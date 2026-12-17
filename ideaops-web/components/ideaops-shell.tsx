@@ -3,6 +3,7 @@
 import type { Notification, User } from "./ideaops-types";
 
 import * as React from "react";
+import { useTheme } from "next-themes";
 
 import { Avatar, BrandMark, Icon, type IconName } from "./ideaops-ui";
 
@@ -20,7 +21,7 @@ export const NAV_ITEMS: {
   { id: "documents", label: "文档中心", icon: "file" },
   { id: "members", label: "成员管理", icon: "users", admin: true },
   { id: "logs", label: "系统日志", icon: "history", admin: true },
-  { id: "integrations", label: "集成设置", icon: "settings", admin: true },
+  { id: "integrations", label: "系统设置", icon: "settings", admin: true },
 ];
 
 const NOTIFICATION_ICON: Record<string, IconName> = {
@@ -66,6 +67,27 @@ function useOutsideClose(
   }, [active, onClose, ref]);
 }
 
+export function ThemeToggle() {
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => setMounted(true), []);
+  const dark = mounted && resolvedTheme === "dark";
+  const label = dark ? "切换到浅色主题" : "切换到深色主题";
+
+  return (
+    <button
+      aria-label={label}
+      className="icon-btn theme-toggle"
+      title={mounted ? label : "切换明暗主题"}
+      type="button"
+      onClick={() => setTheme(dark ? "light" : "dark")}
+    >
+      <Icon name={dark ? "sun" : "moon"} size={17} />
+    </button>
+  );
+}
+
 function FullscreenToggle() {
   const [isFullscreen, setFullscreen] = React.useState(false);
 
@@ -88,7 +110,7 @@ function FullscreenToggle() {
   return (
     <button
       aria-label={isFullscreen ? "退出全屏" : "进入全屏大屏模式"}
-      className="icon-btn"
+      className="icon-btn fullscreen-toggle"
       title={isFullscreen ? "退出全屏" : "全屏大屏模式"}
       type="button"
       onClick={toggle}
@@ -103,26 +125,34 @@ export function AppShell({
   onNavigate,
   isAdmin,
   user,
+  workspaceName,
+  workspaceDescription,
   query,
   onQuery,
   searchRef,
   notifications,
   onMarkRead,
+  onSelectProject,
   lastSynced,
   onLogout,
+  onChangePassword,
   children,
 }: {
   view: View;
   onNavigate: (view: View) => void;
   isAdmin: boolean;
   user: User;
+  workspaceName: string;
+  workspaceDescription: string;
   query: string;
   onQuery: (value: string) => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
   notifications: Notification[];
   onMarkRead: () => void;
+  onSelectProject: (id: string) => void;
   lastSynced: Date | null;
   onLogout: () => void;
+  onChangePassword: () => void;
   children: React.ReactNode;
 }) {
   const now = useNow();
@@ -172,8 +202,8 @@ export function AppShell({
           <div className="brand">
             <BrandMark />
             <div>
-              <strong>IdeaOps</strong>
-              <span>项目孵化指挥舱</span>
+              <strong>{workspaceName}</strong>
+              <span>{workspaceDescription}</span>
             </div>
           </div>
         </div>
@@ -234,6 +264,7 @@ export function AppShell({
             {syncLabel}
           </span>
 
+          <ThemeToggle />
           <FullscreenToggle />
 
           <div ref={notifRef} className="popover-wrap">
@@ -284,11 +315,26 @@ export function AppShell({
                             size={15}
                           />
                         </span>
-                        <div>
-                          <strong>{notification.title}</strong>
-                          <span>{notification.detail}</span>
-                          <small>{notification.time}</small>
-                        </div>
+                        {notification.projectId ? (
+                          <button
+                            className="notification-content"
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              onSelectProject(notification.projectId!);
+                            }}
+                          >
+                            <strong>{notification.title}</strong>
+                            <span>{notification.detail}</span>
+                            <small>{notification.time}</small>
+                          </button>
+                        ) : (
+                          <div>
+                            <strong>{notification.title}</strong>
+                            <span>{notification.detail}</span>
+                            <small>{notification.time}</small>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -320,6 +366,17 @@ export function AppShell({
                     <em>{isAdmin ? "管理员" : "普通成员"}</em>
                   </div>
                 </div>
+                <button
+                  className="popover-item"
+                  type="button"
+                  onClick={() => {
+                    setUserOpen(false);
+                    onChangePassword();
+                  }}
+                >
+                  <Icon name="key" size={16} />
+                  修改密码
+                </button>
                 <button
                   className="popover-item"
                   type="button"

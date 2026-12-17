@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -40,6 +43,13 @@ CREATE TABLE IF NOT EXISTS document_versions (id TEXT PRIMARY KEY, project_id TE
 CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, title TEXT NOT NULL, detail TEXT NOT NULL, time TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, type TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ai_jobs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, completed_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_ai_jobs_project ON ai_jobs(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_comments_project ON comments(project_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_documents_project ON document_versions(project_id, created_at DESC);
 `)
 	if err != nil {
 		return err
@@ -47,10 +57,28 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 	if err := ensureColumn(s.db, "users", "password_hash", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := ensureColumn(s.db, "projects", "owner_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if err := ensureColumn(s.db, "document_versions", "source_comment_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	return s.seed()
+	if err := ensureColumn(s.db, "notifications", "user_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(s.db, "notifications", "project_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec("UPDATE notifications SET user_id=COALESCE((SELECT id FROM users WHERE role='admin' ORDER BY rowid LIMIT 1),'') WHERE user_id=''"); err != nil {
+		return err
+	}
+	if err := s.removeLegacySeedData(); err != nil {
+		return err
+	}
+	if err := s.ensureDefaultSettings(); err != nil {
+		return err
+	}
+	return s.ensureInitialAdmin()
 }
 
 func ensureColumn(db *sql.DB, table, column, definition string) error {
@@ -68,122 +96,98 @@ func ensureColumn(db *sql.DB, table, column, definition string) error {
 			return err
 		}
 		if name == column {
-			return nil
+			return rows.Err()
 		}
 	}
 	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, definition))
 	return err
 }
 
-func (s *Server) seed() error {
+func (s *Server) removeLegacySeedData() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"comments", "document_versions", "project_members"} {
+		if _, err := tx.Exec("DELETE FROM " + table + " WHERE project_id IN ('p-1','p-2','p-3')"); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("DELETE FROM projects WHERE id IN ('p-1','p-2','p-3')"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM notifications WHERE id IN ('n-1','n-2')"); err != nil {
+		return err
+	}
+	_, err = tx.Exec("DELETE FROM users WHERE email IN ('linmo@ideaops.local','zhouning@ideaops.local','chensiyuan@ideaops.local')")
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Server) ensureInitialAdmin() error {
 	var count int
 	if err := s.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&count); err != nil {
 		return err
 	}
-	if err := s.seedUsers(count); err != nil {
-		return err
-	}
-	if err := s.seedPasswordHashes(); err != nil {
-		return err
-	}
-	if err := s.ensureDefaultSettings(); err != nil {
-		return err
-	}
 	if count > 0 {
 		return nil
 	}
-	projects := []struct {
-		id, title, summary, status, tags, owner, initials string
-		score                                             int
-		label                                             string
-	}{
-		{"p-1", "校园二手交易智能助手", "基于多模态模型的校园闲置物品估价与匹配服务。", "analysis", "AI,小程序,高优先级", "周宁", "周", 86, "值得推进"},
-		{"p-2", "实验室设备预约系统", "统一管理设备、预约时段与使用记录，减少空置和冲突。", "doing", "后端,效率,SQL", "陈思远", "陈", 92, "优先推进"},
-		{"p-3", "组内知识库问答机器人", "将课程资料、项目文档和踩坑记录变成可检索的知识库。", "idea", "AI,知识库,RAG", "林默", "林", 78, "需要验证"},
+	email := strings.ToLower(strings.TrimSpace(os.Getenv("IDEAOPS_ADMIN_EMAIL")))
+	password := os.Getenv("IDEAOPS_ADMIN_PASSWORD")
+	if email == "" || password == "" {
+		return fmt.Errorf("首次启动需要设置 IDEAOPS_ADMIN_EMAIL 和 IDEAOPS_ADMIN_PASSWORD")
 	}
-	for _, project := range projects {
-		if _, err := s.db.Exec("INSERT INTO projects(id,title,summary,description,status,tags,owner,owner_initials,updated_at,ai_score,ai_label) VALUES(?,?,?,?,?,?,?,?,?,?,?)", project.id, project.title, project.summary, project.summary, project.status, project.tags, project.owner, project.initials, "刚刚", project.score, project.label); err != nil {
-			return err
-		}
-		if _, err := s.db.Exec("INSERT INTO project_members(project_id,user_name) VALUES(?,?)", project.id, project.owner); err != nil {
-			return err
-		}
+	if !strings.Contains(email, "@") || len([]byte(password)) < 8 || len([]byte(password)) > 72 {
+		return fmt.Errorf("初始管理员邮箱无效，密码需为 8–72 字节")
 	}
-	comments := []struct {
-		id, project, author, initials, body string
-		ai                                  bool
-	}{
-		{"c-1", "p-1", "周宁", "周", "先用二手书和数码配件做一个小范围验证，数据比较容易收集。", false},
-		{"c-2", "p-1", "AI 助手", "AI", "建议先验证估价准确率与供需匹配率。风险点是冷启动数据量，推荐从校内社群导入首批样本。", true},
+	name := strings.TrimSpace(envOr("IDEAOPS_ADMIN_NAME", "管理员"))
+	if name == "" {
+		name = "管理员"
 	}
-	for _, comment := range comments {
-		if _, err := s.db.Exec("INSERT INTO comments(id,project_id,author,initials,body,created_at,is_ai) VALUES(?,?,?,?,?,?,?)", comment.id, comment.project, comment.author, comment.initials, comment.body, "今天 09:43", comment.ai); err != nil {
-			return err
-		}
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
 	}
-	notifications := []Notification{{"n-1", "AI 已完成可行性分析", "校园二手交易智能助手 · 评分 86", "12 分钟前", false, "comment"}, {"n-2", "文档已更新至 v0.3", "校园二手交易智能助手", "12 分钟前", false, "document"}}
-	for _, item := range notifications {
-		if _, err := s.db.Exec("INSERT INTO notifications(id,title,detail,time,read,type) VALUES(?,?,?,?,?,?)", item.ID, item.Title, item.Detail, item.Time, item.Read, item.Type); err != nil {
-			return err
-		}
-	}
-	return nil
+	initials := string([]rune(name)[0])
+	_, err = s.db.Exec("INSERT INTO users(id,name,email,role,initials,active,last_seen,password_hash) VALUES(?,?,?,?,?,?,?,?)", fmt.Sprintf("u-%d", time.Now().UnixNano()), name, email, "admin", initials, true, "尚未登录", hash)
+	return err
 }
 
 func (s *Server) ensureDefaultSettings() error {
+	interval := 24 * 60
+	if configured, err := time.ParseDuration(envOr("DOC_JOB_INTERVAL", "24h")); err == nil && configured > 0 {
+		interval = max(1, int(configured.Minutes()))
+	}
+	aiEnabled := os.Getenv("AI_API_URL") != "" && os.Getenv("AI_API_KEY") != ""
 	values := map[string]string{
-		"webhook_url":        "",
-		"webhook_enabled":    "1",
-		"webhook_events":     "new_idea,document_update,status_change",
-		"ai_analysis_prompt": defaultAnalysisPrompt,
-		"ai_document_prompt": defaultDocumentPrompt,
+		"workspace_name":              envOr("IDEAOPS_WORKSPACE_NAME", "IdeaOps"),
+		"workspace_description":       envOr("IDEAOPS_WORKSPACE_DESCRIPTION", "项目孵化与协作工作区"),
+		"allow_member_project_create": envOr("ALLOW_MEMBER_PROJECT_CREATE", "1"),
+		"document_interval_minutes":   strconv.Itoa(interval),
+		"upload_max_mb":               envOr("UPLOAD_MAX_MB", "10"),
+		"session_hours":               envOr("IDEAOPS_SESSION_HOURS", "24"),
+		"webhook_url":                 "",
+		"webhook_enabled":             "1",
+		"webhook_events":              "new_idea,document_update,status_change",
+		"ai_enabled":                  boolString(aiEnabled),
+		"ai_base_url":                 os.Getenv("AI_API_URL"),
+		"ai_api_key":                  os.Getenv("AI_API_KEY"),
+		"ai_model":                    envOr("AI_MODEL", "gpt-4o-mini"),
+		"ai_temperature":              envOr("AI_TEMPERATURE", "0.3"),
+		"ai_max_tokens":               envOr("AI_MAX_TOKENS", "4096"),
+		"ai_timeout_seconds":          envOr("AI_TIMEOUT_SECONDS", "60"),
+		"ai_system_prompt":            defaultSystemPrompt,
+		"ai_analysis_prompt":          defaultAnalysisPrompt,
+		"ai_document_prompt":          defaultDocumentPrompt,
+		"ai_auto_analyze":             envOr("AI_AUTO_ANALYZE", "1"),
+		"ai_auto_document":            envOr("AI_AUTO_DOCUMENT", "0"),
+		"ai_comment_reply":            envOr("AI_COMMENT_REPLY", "1"),
 	}
 	for key, value := range values {
 		if _, err := s.db.Exec("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", key, value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Server) seedUsers(count int) error {
-	if count > 0 {
-		return nil
-	}
-	hash, err := hashPassword("demo")
-	if err != nil {
-		return err
-	}
-	users := []User{{"u-1", "林默", "linmo@ideaops.local", "admin", "林", true, "刚刚", hash}, {"u-2", "周宁", "zhouning@ideaops.local", "member", "周", true, "8 分钟前", hash}, {"u-3", "陈思远", "chensiyuan@ideaops.local", "member", "陈", true, "32 分钟前", hash}}
-	for _, user := range users {
-		if _, err := s.db.Exec("INSERT INTO users(id,name,email,role,initials,active,last_seen,password_hash) VALUES(?,?,?,?,?,?,?,?)", user.ID, user.Name, user.Email, user.Role, user.Initials, user.Active, user.LastSeen, user.PasswordHash); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Server) seedPasswordHashes() error {
-	rows, err := s.db.Query("SELECT id FROM users WHERE password_hash=''")
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	for _, id := range ids {
-		hash, err := hashPassword("demo")
-		if err != nil {
-			return err
-		}
-		if _, err := s.db.Exec("UPDATE users SET password_hash=? WHERE id=?", hash, id); err != nil {
 			return err
 		}
 	}
@@ -203,7 +207,7 @@ func (s *Server) userByEmail(email string) (User, error) {
 }
 
 func (s *Server) projects() ([]Project, error) {
-	rows, err := s.db.Query("SELECT id,title,summary,description,status,tags,owner,owner_initials,updated_at,ai_score,ai_label FROM projects ORDER BY rowid DESC")
+	rows, err := s.db.Query("SELECT id,title,summary,description,status,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label FROM projects ORDER BY rowid DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +215,8 @@ func (s *Server) projects() ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var tags string
-		if err := rows.Scan(&p.ID, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
+		if err := rows.Scan(&p.ID, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		p.Tags = splitCSV(tags)
@@ -233,7 +238,7 @@ func (s *Server) projects() ([]Project, error) {
 func (s *Server) projectByID(id string) (Project, error) {
 	var p Project
 	var tags string
-	err := s.db.QueryRow("SELECT id,title,summary,description,status,tags,owner,owner_initials,updated_at,ai_score,ai_label FROM projects WHERE id=?", id).Scan(&p.ID, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
+	err := s.db.QueryRow("SELECT id,title,summary,description,status,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label FROM projects WHERE id=?", id).Scan(&p.ID, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
 	if err != nil {
 		return p, err
 	}
@@ -253,7 +258,9 @@ func (s *Server) projectMembers(id string) ([]string, error) {
 	items := []string{}
 	for rows.Next() {
 		var value string
-		_ = rows.Scan(&value)
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
 		items = append(items, value)
 	}
 	return items, rows.Err()
@@ -269,7 +276,9 @@ func (s *Server) projectComments(id string) ([]Comment, error) {
 	for rows.Next() {
 		var item Comment
 		var ai bool
-		_ = rows.Scan(&item.ID, &item.Author, &item.Initials, &item.Body, &item.CreatedAt, &ai)
+		if err := rows.Scan(&item.ID, &item.Author, &item.Initials, &item.Body, &item.CreatedAt, &ai); err != nil {
+			return nil, err
+		}
 		item.IsAI = ai
 		items = append(items, item)
 	}
@@ -285,7 +294,9 @@ func (s *Server) projectDocuments(id string) ([]DocumentVersion, error) {
 	items := []DocumentVersion{}
 	for rows.Next() {
 		var item DocumentVersion
-		_ = rows.Scan(&item.ID, &item.Label, &item.CreatedAt, &item.Author, &item.Content, &item.ChangeSummary)
+		if err := rows.Scan(&item.ID, &item.Label, &item.CreatedAt, &item.Author, &item.Content, &item.ChangeSummary); err != nil {
+			return nil, err
+		}
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -308,8 +319,8 @@ func (s *Server) users() ([]User, error) {
 	return items, rows.Err()
 }
 
-func (s *Server) notifications() ([]Notification, error) {
-	rows, err := s.db.Query("SELECT id,title,detail,time,read,type FROM notifications ORDER BY rowid DESC")
+func (s *Server) notifications(userID string) ([]Notification, error) {
+	rows, err := s.db.Query("SELECT id,project_id,title,detail,time,read,type FROM notifications WHERE user_id=? ORDER BY rowid DESC LIMIT 100", userID)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +328,7 @@ func (s *Server) notifications() ([]Notification, error) {
 	items := []Notification{}
 	for rows.Next() {
 		var item Notification
-		if err := rows.Scan(&item.ID, &item.Title, &item.Detail, &item.Time, &item.Read, &item.Type); err != nil {
+		if err := rows.Scan(&item.ID, &item.ProjectID, &item.Title, &item.Detail, &item.Time, &item.Read, &item.Type); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -335,6 +346,23 @@ func (s *Server) logs(limit int) ([]AuditLog, error) {
 	for rows.Next() {
 		var item AuditLog
 		if err := rows.Scan(&item.ID, &item.Actor, &item.Action, &item.Target, &item.Detail, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Server) aiJobs(limit int) ([]AIJob, error) {
+	rows, err := s.db.Query("SELECT j.id,j.project_id,p.title,j.kind,j.status,j.error,j.created_at,j.completed_at FROM ai_jobs j LEFT JOIN projects p ON p.id=j.project_id ORDER BY j.rowid DESC LIMIT ?", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AIJob{}
+	for rows.Next() {
+		var item AIJob
+		if err := rows.Scan(&item.ID, &item.ProjectID, &item.ProjectTitle, &item.Kind, &item.Status, &item.Error, &item.CreatedAt, &item.CompletedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

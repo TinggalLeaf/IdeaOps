@@ -3,13 +3,9 @@
 import { FormEvent, useState } from "react";
 
 import { BrandMark, Icon } from "@/components/ideaops-ui";
+import { ThemeToggle } from "@/components/ideaops-shell";
 import { api } from "@/lib/api";
 import { setSession } from "@/lib/session";
-
-const DEMO_ACCOUNTS = [
-  { label: "管理员", email: "linmo@ideaops.local", password: "demo" },
-  { label: "普通成员", email: "zhouning@ideaops.local", password: "demo" },
-];
 
 const FEATURES = [
   {
@@ -30,8 +26,8 @@ const FEATURES = [
 ];
 
 export default function LoginPage() {
-  const [email, setEmail] = useState(DEMO_ACCOUNTS[0].email);
-  const [password, setPassword] = useState(DEMO_ACCOUNTS[0].password);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -57,6 +53,9 @@ export default function LoginPage() {
 
   return (
     <main className="login-page">
+      <div className="login-theme">
+        <ThemeToggle />
+      </div>
       <section className="login-showcase">
         <div className="login-brand">
           <BrandMark />
@@ -122,25 +121,11 @@ export default function LoginPage() {
             <Icon name="arrow" size={16} />
           </button>
         </form>
-        <div className="login-demo">
-          <span>演示账号</span>
-          <div className="chip-group">
-            {DEMO_ACCOUNTS.map((account) => (
-              <button
-                key={account.email}
-                className="chip"
-                type="button"
-                onClick={() => {
-                  setEmail(account.email);
-                  setPassword(account.password);
-                  setError("");
-                }}
-              >
-                {account.label}
-              </button>
-            ))}
-          </div>
-          <small>密码均为 demo，点击可一键填入。</small>
+        <div className="login-help">
+          <Icon name="shield" size={16} />
+          <p>
+            使用管理员分配的账号登录。首个管理员由部署环境变量初始化，其他账号由管理员在成员管理中创建。
+          </p>
         </div>
       </section>
     </main>

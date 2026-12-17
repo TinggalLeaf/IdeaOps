@@ -1,10 +1,16 @@
 import type {
+  AISettings,
+  AISettingsInput,
   AppState,
   AuditLog,
   DocumentVersion,
+  Project,
   ProjectStatus,
   User,
+  UserRole,
+  WorkspaceSettings,
 } from "@/components/ideaops-types";
+
 import { getSession, type Session } from "./session";
 
 export class APIError extends Error {
@@ -19,6 +25,7 @@ export class APIError extends Error {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getSession()?.token;
   const headers = new Headers(options.headers);
+
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (options.body && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
@@ -30,16 +37,19 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       headers,
     },
   );
+
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
       error?: string;
     } | null;
+
     throw new APIError(
       payload?.error ?? `请求失败 (${response.status})`,
       response.status,
     );
   }
   if (response.status === 204) return undefined as T;
+
   return (await response.json()) as T;
 }
 
@@ -55,37 +65,78 @@ export const api = {
     return request<AppState>("/bootstrap");
   },
 
-  createProject(input: { title: string; summary: string; tags: string[] }) {
-    return request<{ id: string }>("/projects", {
+  changePassword(currentPassword: string, newPassword: string) {
+    return request<Session>("/auth/password", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({ currentPassword, newPassword }),
     });
   },
 
-  updateProject(id: string, status: ProjectStatus) {
-    return request<{ updated: boolean }>(`/projects/${id}`, {
+  createProject(input: {
+    title: string;
+    summary: string;
+    description?: string;
+    tags: string[];
+    members?: string[];
+  }) {
+    return request<{ id: string; aiStatus: string; jobId?: string }>(
+      "/projects",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  updateProject(
+    id: string,
+    input:
+      | ProjectStatus
+      | Partial<
+          Pick<
+            Project,
+            "title" | "summary" | "description" | "tags" | "status" | "members"
+          >
+        >,
+  ) {
+    return request<Project>(`/projects/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(
+        typeof input === "string" ? { status: input } : input,
+      ),
     });
+  },
+
+  deleteProject(id: string) {
+    return request<void>(`/projects/${id}`, { method: "DELETE" });
   },
 
   createComment(id: string, body: string, replyTo?: string) {
-    return request<{ id: string }>(`/projects/${id}/comments`, {
-      method: "POST",
-      body: JSON.stringify({ body, replyTo }),
-    });
+    return request<{ id: string; aiStatus: string; jobId?: string }>(
+      `/projects/${id}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify({ body, replyTo }),
+      },
+    );
   },
 
   analyzeProject(id: string) {
-    return request<{ status: string }>(`/projects/${id}/analyze`, {
-      method: "POST",
-    });
+    return request<{ status: string; jobId: string }>(
+      `/projects/${id}/analyze`,
+      {
+        method: "POST",
+      },
+    );
   },
 
   generateDocument(id: string) {
-    return request<{ status: string }>(`/projects/${id}/documents/generate`, {
-      method: "POST",
-    });
+    return request<{ status: string; jobId: string }>(
+      `/projects/${id}/documents/generate`,
+      {
+        method: "POST",
+      },
+    );
   },
 
   saveDocument(id: string, content: string, changeSummary: string) {
@@ -108,14 +159,40 @@ export const api = {
     });
   },
 
-  updateAIPrompts(input: { analysisPrompt: string; documentPrompt: string }) {
-    return request<{ updated: boolean }>("/settings/ai", {
+  updateWorkspace(input: WorkspaceSettings) {
+    return request<WorkspaceSettings>("/settings/workspace", {
       method: "PUT",
       body: JSON.stringify(input),
     });
   },
 
-  createUser(input: { name: string; email: string; role?: string }) {
+  updateAISettings(input: AISettingsInput) {
+    return request<AISettings>("/settings/ai", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  },
+
+  testAISettings(input: AISettingsInput) {
+    return request<{ connected: boolean; latencyMs: number; model: string }>(
+      "/settings/ai/test",
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  listAIModels(input: AISettingsInput) {
+    return request<{ models: string[]; count: number }>("/settings/ai/models", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  createUser(input: {
+    name: string;
+    email: string;
+    password: string;
+    role: UserRole;
+  }) {
     return request<{ id: string }>("/admin/users", {
       method: "POST",
       body: JSON.stringify(input),
@@ -148,7 +225,9 @@ export const api = {
 
   async upload(file: File) {
     const body = new FormData();
+
     body.append("file", file);
+
     return request<{ url: string; name: string }>("/uploads", {
       method: "POST",
       body,

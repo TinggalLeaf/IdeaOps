@@ -170,6 +170,11 @@ const paths = {
   ),
   power: <path d="M12 3v9M6.5 6.5a8 8 0 1 0 11 0" />,
   logout: <path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9" />,
+  trash: (
+    <>
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6" />
+    </>
+  ),
   alert: (
     <>
       <path d="M12 4 3 20h18z" />

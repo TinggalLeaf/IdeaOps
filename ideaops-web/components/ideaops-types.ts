@@ -1,5 +1,4 @@
 export type ProjectStatus = "idea" | "analysis" | "doing" | "done" | "paused";
-
 export type UserRole = "admin" | "member";
 
 export type User = {
@@ -38,6 +37,7 @@ export type Project = {
   status: ProjectStatus;
   tags: string[];
   owner: string;
+  ownerId: string;
   ownerInitials: string;
   updatedAt: string;
   aiScore: number;
@@ -49,6 +49,7 @@ export type Project = {
 
 export type Notification = {
   id: string;
+  projectId?: string;
   title: string;
   detail: string;
   time: string;
@@ -65,14 +66,57 @@ export type AuditLog = {
   createdAt: string;
 };
 
+export type WorkspaceSettings = {
+  name: string;
+  description: string;
+  documentIntervalMinutes: number;
+  uploadMaxMB: number;
+  sessionHours: number;
+  allowMemberProjectCreate: boolean;
+};
+
+export type AISettings = {
+  enabled: boolean;
+  baseUrl: string;
+  apiKeyConfigured: boolean;
+  model: string;
+  temperature: number;
+  maxTokens: number;
+  timeoutSeconds: number;
+  systemPrompt: string;
+  analysisPrompt: string;
+  documentPrompt: string;
+  autoAnalyze: boolean;
+  autoDocument: boolean;
+  commentReply: boolean;
+};
+
+export type AISettingsInput = Omit<AISettings, "apiKeyConfigured"> & {
+  apiKey: string;
+  clearApiKey: boolean;
+};
+
+export type AIJob = {
+  id: string;
+  projectId: string;
+  projectTitle: string;
+  kind: "analysis" | "document";
+  status: "queued" | "running" | "succeeded" | "failed";
+  error: string;
+  createdAt: string;
+  completedAt: string;
+};
+
 export type AppState = {
   currentUser: User;
   users: User[];
   projects: Project[];
   notifications: Notification[];
+  workspace: WorkspaceSettings;
+  aiEnabled: boolean;
+  ai: AISettings;
+  aiJobs: AIJob[];
   webhookUrl: string;
   webhookEnabled: boolean;
   webhookEvents: string[];
-  aiAnalysisPrompt: string;
-  aiDocumentPrompt: string;
 };

@@ -20,8 +20,11 @@ export function Board({
   onSelect,
   onMove,
   onAnalyze,
+  onDelete,
   aiLoading,
   canEdit,
+  canDelete,
+  canCreate,
   isFiltered,
   onClearFilter,
 }: {
@@ -33,8 +36,11 @@ export function Board({
   onSelect: (id: string) => void;
   onMove: (id: string, status: ProjectStatus) => void;
   onAnalyze: (project: Project) => void;
+  onDelete: (project: Project) => void;
   aiLoading: string | null;
   canEdit: (project: Project) => boolean;
+  canDelete: (project: Project) => boolean;
+  canCreate: boolean;
   isFiltered: boolean;
   onClearFilter: () => void;
 }) {
@@ -57,10 +63,16 @@ export function Board({
     <div className="screen">
       <PageHeader
         actions={
-          <button className="btn btn-primary" type="button" onClick={onCreate}>
-            <Icon name="plus" size={16} />
-            新建想法
-          </button>
+          canCreate ? (
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={onCreate}
+            >
+              <Icon name="plus" size={16} />
+              新建想法
+            </button>
+          ) : undefined
         }
         description="从一个想法开始，持续沉淀讨论与决策。拖动卡片或使用下拉菜单即可流转阶段。"
         eyebrow="项目中心"
@@ -95,6 +107,32 @@ export function Board({
         </span>
       </div>
 
+      {projects.length === 0 && !isFiltered ? (
+        <div className="board-empty">
+          <span className="empty-icon">
+            <Icon name="board" size={24} />
+          </span>
+          <div>
+            <strong>从第一个真实项目开始</strong>
+            <p>
+              工作区没有预置项目。记录一个问题、想法或正在推进的工作，再逐步沉淀讨论与文档。
+            </p>
+          </div>
+          {canCreate ? (
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={onCreate}
+            >
+              <Icon name="plus" size={16} />
+              创建项目
+            </button>
+          ) : (
+            <span className="status-pill">仅管理员可创建</span>
+          )}
+        </div>
+      ) : null}
+
       <div className="kanban">
         {STATUS_ORDER.map((status) => {
           const meta = STATUS_META[status];
@@ -127,15 +165,17 @@ export function Board({
                 </span>
                 <strong>{meta.label}</strong>
                 <b>{items.length}</b>
-                <button
-                  aria-label={`在${meta.label}中新建想法`}
-                  className="icon-btn"
-                  title={`在${meta.label}中新建`}
-                  type="button"
-                  onClick={onCreate}
-                >
-                  <Icon name="plus" size={15} />
-                </button>
+                {canCreate ? (
+                  <button
+                    aria-label={`在${meta.label}中新建想法`}
+                    className="icon-btn"
+                    title={`在${meta.label}中新建`}
+                    type="button"
+                    onClick={onCreate}
+                  >
+                    <Icon name="plus" size={15} />
+                  </button>
+                ) : null}
               </header>
               <div className="kanban-body">
                 {items.map((project) => {
@@ -203,6 +243,17 @@ export function Board({
                           <Score value={project.aiScore} />
                         </div>
                       </button>
+                      {canDelete(project) ? (
+                        <button
+                          aria-label={`删除项目「${project.title}」`}
+                          className="icon-btn danger-action kcard-delete"
+                          title="删除项目"
+                          type="button"
+                          onClick={() => onDelete(project)}
+                        >
+                          <Icon name="trash" size={14} />
+                        </button>
+                      ) : null}
                       <div className="kcard-actions">
                         <button
                           className="btn btn-ghost btn-sm"

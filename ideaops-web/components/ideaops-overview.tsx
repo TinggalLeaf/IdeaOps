@@ -121,6 +121,7 @@ export function Overview({
   isFiltered,
   onClearFilter,
   onCreate,
+  canCreate,
   onNavigate,
   onSelect,
   onMarkRead,
@@ -130,6 +131,7 @@ export function Overview({
   isFiltered: boolean;
   onClearFilter: () => void;
   onCreate: () => void;
+  canCreate: boolean;
   onNavigate: (view: "board") => void;
   onSelect: (id: string) => void;
   onMarkRead: () => void;
@@ -220,10 +222,12 @@ export function Overview({
             从构思到交付，一屏看清每个项目的状态、结构与进展。
           </p>
         </div>
-        <button className="btn btn-primary" type="button" onClick={onCreate}>
-          <Icon name="plus" size={16} />
-          新建想法
-        </button>
+        {canCreate ? (
+          <button className="btn btn-primary" type="button" onClick={onCreate}>
+            <Icon name="plus" size={16} />
+            新建想法
+          </button>
+        ) : null}
       </header>
 
       <div className="overview-grid">
@@ -393,11 +397,23 @@ export function Overview({
                         size={15}
                       />
                     </span>
-                    <div>
-                      <strong>{notification.title}</strong>
-                      <span>{notification.detail}</span>
-                      <small>{notification.time}</small>
-                    </div>
+                    {notification.projectId ? (
+                      <button
+                        className="notification-content"
+                        type="button"
+                        onClick={() => onSelect(notification.projectId!)}
+                      >
+                        <strong>{notification.title}</strong>
+                        <span>{notification.detail}</span>
+                        <small>{notification.time}</small>
+                      </button>
+                    ) : (
+                      <div>
+                        <strong>{notification.title}</strong>
+                        <span>{notification.detail}</span>
+                        <small>{notification.time}</small>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

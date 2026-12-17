@@ -5,14 +5,21 @@ import (
 	"time"
 )
 
-func (s *Server) startDocumentScheduler(interval time.Duration) {
-	if interval <= 0 {
-		return
-	}
+func (s *Server) startDocumentScheduler() {
 	go func() {
-		ticker := time.NewTicker(interval)
+		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
+		lastRun := time.Time{}
+		for now := range ticker.C {
+			config := s.aiConfig()
+			if !config.Enabled || !config.AutoDocument || validateAIConnection(config) != nil {
+				continue
+			}
+			interval := time.Duration(s.workspaceSettings().DocumentIntervalMinutes) * time.Minute
+			if !lastRun.IsZero() && now.Sub(lastRun) < interval {
+				continue
+			}
+			lastRun = now
 			s.runScheduledDocuments()
 		}
 	}()

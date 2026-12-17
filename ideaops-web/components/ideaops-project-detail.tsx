@@ -1,6 +1,6 @@
 "use client";
 
-import type { Project, ProjectStatus } from "./ideaops-types";
+import type { Project, ProjectStatus, User } from "./ideaops-types";
 
 import * as React from "react";
 
@@ -12,16 +12,145 @@ import { MarkdownView } from "./markdown-view";
 import { projectCode } from "@/lib/format";
 import { diffLines } from "@/lib/diff";
 
-type DrawerTab = "overview" | "discussion" | "docs";
+type DrawerTab = "overview" | "discussion" | "docs" | "settings";
 const DRAWER_TABS: {
   id: DrawerTab;
   label: string;
-  icon: "info" | "message" | "file";
+  icon: "info" | "message" | "file" | "settings";
 }[] = [
   { id: "overview", label: "概览", icon: "info" },
   { id: "discussion", label: "讨论", icon: "message" },
   { id: "docs", label: "文档", icon: "file" },
+  { id: "settings", label: "项目设置", icon: "settings" },
 ];
+
+type ProjectUpdate = Pick<
+  Project,
+  "title" | "summary" | "description" | "tags" | "members"
+>;
+
+function ProjectEditForm({
+  project,
+  users,
+  onSave,
+  onCancel,
+}: {
+  project: Project;
+  users: User[];
+  onSave: (input: ProjectUpdate) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [busy, setBusy] = React.useState(false);
+
+  return (
+    <form
+      className="project-edit-form"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        const form = new FormData(event.currentTarget);
+
+        try {
+          await onSave({
+            title: String(form.get("title") ?? "").trim(),
+            summary: String(form.get("summary") ?? "").trim(),
+            description: String(form.get("description") ?? "").trim(),
+            tags: String(form.get("tags") ?? "")
+              .split(",")
+              .map((tag) => tag.trim())
+              .filter(Boolean),
+            members: form.getAll("members").map(String),
+          });
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="form-grid two">
+        <div className="field span-2">
+          <label htmlFor="edit-project-title">项目名称</label>
+          <input
+            required
+            defaultValue={project.title}
+            id="edit-project-title"
+            maxLength={100}
+            name="title"
+          />
+        </div>
+        <div className="field span-2">
+          <label htmlFor="edit-project-summary">一句话摘要</label>
+          <textarea
+            required
+            defaultValue={project.summary}
+            id="edit-project-summary"
+            name="summary"
+            rows={3}
+          />
+        </div>
+        <div className="field span-2">
+          <label htmlFor="edit-project-description">详细描述</label>
+          <textarea
+            required
+            defaultValue={project.description}
+            id="edit-project-description"
+            name="description"
+            rows={7}
+          />
+        </div>
+        <div className="field span-2">
+          <label htmlFor="edit-project-tags">标签</label>
+          <input
+            defaultValue={project.tags.join(", ")}
+            id="edit-project-tags"
+            name="tags"
+            placeholder="用逗号分隔"
+          />
+        </div>
+      </div>
+      <fieldset className="member-picker">
+        <legend>项目成员</legend>
+        <p>
+          成员可以编辑项目、参与讨论和生成文档；创建者身份不会因成员调整而改变。
+        </p>
+        <div>
+          {users
+            .filter((user) => user.active)
+            .map((user) => (
+              <label key={user.id} className="member-option">
+                <input
+                  defaultChecked={
+                    project.members.includes(user.name) ||
+                    project.ownerId === user.id
+                  }
+                  disabled={
+                    project.ownerId === user.id ||
+                    (!project.ownerId && project.owner === user.name)
+                  }
+                  name="members"
+                  type="checkbox"
+                  value={user.name}
+                />
+                <Avatar initials={user.initials} name={user.name} size="sm" />
+                <span>
+                  <strong>{user.name}</strong>
+                  <small>{user.email}</small>
+                </span>
+              </label>
+            ))}
+        </div>
+      </fieldset>
+      <div className="form-actions">
+        <button className="btn btn-ghost" type="button" onClick={onCancel}>
+          取消
+        </button>
+        <button className="btn btn-primary" disabled={busy} type="submit">
+          <Icon name="check" size={15} />
+          {busy ? "保存中…" : "保存项目设置"}
+        </button>
+      </div>
+    </form>
+  );
+}
 
 /**
  * 原生 <dialog>：showModal() 提供焦点锁定、Esc 关闭和背景 inert，
@@ -82,6 +211,10 @@ export function ProjectDrawer({
   currentUserInitials,
   currentUserName,
   canEdit,
+  canDelete,
+  onDelete,
+  users,
+  onUpdate,
 }: {
   project: Project;
   onClose: () => void;
@@ -95,6 +228,10 @@ export function ProjectDrawer({
   currentUserInitials: string;
   currentUserName: string;
   canEdit: boolean;
+  canDelete: boolean;
+  onDelete: (project: Project) => void;
+  users: User[];
+  onUpdate: (project: Project, input: ProjectUpdate) => Promise<void>;
 }) {
   const [tab, setTab] = React.useState<DrawerTab>("overview");
   const tabRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
@@ -119,7 +256,13 @@ export function ProjectDrawer({
     ? diffLines(previousVersion?.content ?? "", activeVersion.content)
     : [];
   const aiComment = [...project.comments].reverse().find((item) => item.isAI);
+  const visibleTabs = DRAWER_TABS.filter(
+    (item) => item.id !== "settings" || canEdit,
+  );
 
+  React.useEffect(() => {
+    if (tab === "settings" && !canEdit) setTab("overview");
+  }, [canEdit, tab]);
   React.useEffect(() => setDraftDoc(latest?.content ?? ""), [latest?.content]);
   React.useEffect(
     () => setVersionIndex(0),
@@ -182,10 +325,10 @@ export function ProjectDrawer({
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
     const next =
-      (index + (event.key === "ArrowRight" ? 1 : DRAWER_TABS.length - 1)) %
-      DRAWER_TABS.length;
+      (index + (event.key === "ArrowRight" ? 1 : visibleTabs.length - 1)) %
+      visibleTabs.length;
 
-    setTab(DRAWER_TABS[next].id);
+    setTab(visibleTabs[next].id);
     tabRefs.current[next]?.focus();
   };
 
@@ -196,18 +339,31 @@ export function ProjectDrawer({
           <span className="project-id">{projectCode(project.id)}</span>
           <h2>{project.title}</h2>
         </div>
-        <button
-          aria-label="关闭详情"
-          className="icon-btn"
-          type="button"
-          onClick={onClose}
-        >
-          <Icon name="close" />
-        </button>
+        <div className="drawer-head-actions">
+          {canDelete ? (
+            <button
+              aria-label="删除项目"
+              className="btn btn-ghost btn-sm danger-action"
+              type="button"
+              onClick={() => onDelete(project)}
+            >
+              <Icon name="trash" size={15} />
+              删除
+            </button>
+          ) : null}
+          <button
+            aria-label="关闭详情"
+            className="icon-btn"
+            type="button"
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
       </header>
 
       <div aria-label="项目详情" className="drawer-tabs" role="tablist">
-        {DRAWER_TABS.map((item, index) => (
+        {visibleTabs.map((item, index) => (
           <button
             key={item.id}
             ref={(node) => {
@@ -654,6 +810,216 @@ export function ProjectDrawer({
             )}
           </div>
         ) : null}
+
+        {tab === "settings" && canEdit ? (
+          <div
+            aria-labelledby="drawer-tab-settings"
+            className="drawer-panel"
+            id="drawer-panel-settings"
+            role="tabpanel"
+          >
+            <div className="project-settings-intro">
+              <span className="section-kicker">
+                <Icon name="settings" size={14} />
+                项目设置
+              </span>
+              <h3>资料与协作成员</h3>
+              <p>
+                保存后立即同步到看板。修改资料不会自动触发 AI
+                分析，可在概览中按需重新分析。
+              </p>
+            </div>
+            <ProjectEditForm
+              key={project.id}
+              project={project}
+              users={users}
+              onCancel={() => setTab("overview")}
+              onSave={async (input) => {
+                await onUpdate(project, input);
+                setTab("overview");
+              }}
+            />
+          </div>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
+export function ChangePasswordModal({
+  onClose,
+  onSubmit,
+}: {
+  onClose: () => void;
+  onSubmit: (currentPassword: string, newPassword: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const currentRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => currentRef.current?.focus(), []);
+
+  return (
+    <Modal className="modal" onClose={onClose}>
+      <form
+        className="modal-form"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const currentPassword = String(form.get("currentPassword") ?? "");
+          const newPassword = String(form.get("newPassword") ?? "");
+          const confirmation = String(form.get("confirmation") ?? "");
+
+          if (newPassword !== confirmation) {
+            setError("两次输入的新密码不一致");
+
+            return;
+          }
+          setBusy(true);
+          setError("");
+          try {
+            await onSubmit(currentPassword, newPassword);
+          } catch (submitError) {
+            setError(
+              submitError instanceof Error
+                ? submitError.message
+                : "密码修改失败",
+            );
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="modal-head">
+          <div>
+            <span className="section-kicker">
+              <Icon name="shield" size={14} />
+              账号安全
+            </span>
+            <h2>修改登录密码</h2>
+            <p>成功后当前会话会继续有效，其他会话需要重新登录。</p>
+          </div>
+          <button
+            aria-label="关闭"
+            className="icon-btn"
+            type="button"
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <label className="field">
+          <span>当前密码</span>
+          <input
+            ref={currentRef}
+            required
+            autoComplete="current-password"
+            name="currentPassword"
+            type="password"
+          />
+        </label>
+        <label className="field">
+          <span>新密码</span>
+          <input
+            required
+            autoComplete="new-password"
+            minLength={8}
+            name="newPassword"
+            type="password"
+          />
+          <small>8–72 字节，建议使用密码管理器生成随机密码。</small>
+        </label>
+        <label className="field">
+          <span>确认新密码</span>
+          <input
+            required
+            autoComplete="new-password"
+            minLength={8}
+            name="confirmation"
+            type="password"
+          />
+        </label>
+        {error ? (
+          <p className="field-error" role="alert">
+            <Icon name="alert" size={14} />
+            {error}
+          </p>
+        ) : null}
+        <div className="modal-actions">
+          <button className="btn btn-ghost" type="button" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn btn-primary" disabled={busy} type="submit">
+            <Icon name="key" size={15} />
+            {busy ? "正在修改…" : "确认修改"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function ConfirmProjectDelete({
+  project,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  project: Project;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useEffect(() => cancelRef.current?.focus(), []);
+
+  return (
+    <Modal className="modal confirm-modal" onClose={onCancel}>
+      <div className="confirm-content">
+        <span className="confirm-icon">
+          <Icon name="trash" size={22} />
+        </span>
+        <div>
+          <span className="section-kicker">危险操作</span>
+          <h2>删除「{project.title}」？</h2>
+        </div>
+        <p>
+          此操作无法撤销。项目讨论、文档版本、成员关系和 AI 任务记录将一并删除。
+        </p>
+        <dl className="confirm-stats">
+          <div>
+            <dt>讨论</dt>
+            <dd>{project.comments.length} 条</dd>
+          </div>
+          <div>
+            <dt>文档版本</dt>
+            <dd>{project.documentVersions.length} 个</dd>
+          </div>
+          <div>
+            <dt>项目成员</dt>
+            <dd>{project.members.length} 人</dd>
+          </div>
+        </dl>
+        <div className="modal-actions">
+          <button
+            ref={cancelRef}
+            className="btn btn-ghost"
+            disabled={busy}
+            type="button"
+            onClick={onCancel}
+          >
+            取消
+          </button>
+          <button
+            className="btn btn-danger"
+            disabled={busy}
+            type="button"
+            onClick={onConfirm}
+          >
+            <Icon name="trash" size={15} />
+            {busy ? "正在删除…" : "确认删除项目"}
+          </button>
+        </div>
       </div>
     </Modal>
   );
@@ -662,9 +1028,11 @@ export function ProjectDrawer({
 export function CreateModal({
   onClose,
   onSubmit,
+  users,
 }: {
   onClose: () => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => Promise<boolean>;
+  users: User[];
 }) {
   const [submitting, setSubmitting] = React.useState(false);
   const titleRef = React.useRef<HTMLInputElement>(null);
@@ -723,14 +1091,42 @@ export function CreateModal({
           />
         </label>
         <label className="field">
-          <span>标签</span>
-          <input
-            defaultValue="AI, 待验证"
-            name="tags"
-            placeholder="用逗号分隔，例如：AI, 后端"
+          <span>详细描述（可选）</span>
+          <textarea
+            name="description"
+            placeholder="补充目标用户、使用场景、技术设想或已知限制…"
+            rows={5}
           />
-          <small>标签可以在看板中筛选。</small>
+          <small>内容越完整，AI 分析越有依据；留空时使用一句话描述。</small>
         </label>
+        <label className="field">
+          <span>标签（可选）</span>
+          <input name="tags" placeholder="用逗号分隔，例如：AI, 后端" />
+          <small>不预设标签；可在看板中按已填写的标签筛选。</small>
+        </label>
+        {users.length > 1 ? (
+          <details className="create-members">
+            <summary>添加项目成员（可选）</summary>
+            <div className="member-picker-grid">
+              {users
+                .filter((user) => user.active)
+                .map((user) => (
+                  <label key={user.id} className="member-option">
+                    <input name="members" type="checkbox" value={user.name} />
+                    <Avatar
+                      initials={user.initials}
+                      name={user.name}
+                      size="sm"
+                    />
+                    <span>
+                      <strong>{user.name}</strong>
+                      <small>{user.email}</small>
+                    </span>
+                  </label>
+                ))}
+            </div>
+          </details>
+        ) : null}
         <div className="modal-actions">
           <button className="btn btn-ghost" type="button" onClick={onClose}>
             取消

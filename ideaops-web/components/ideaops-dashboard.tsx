@@ -1,10 +1,13 @@
 "use client";
 
 import type {
+  AISettingsInput,
   AppState,
   AuditLog,
   Project,
   ProjectStatus,
+  UserRole,
+  WorkspaceSettings,
 } from "./ideaops-types";
 
 import { createPortal } from "react-dom";
@@ -14,7 +17,12 @@ import { STATUS_META } from "./ideaops-data";
 import { ALL_TAGS, Board } from "./ideaops-board";
 import { Documents } from "./ideaops-documents";
 import { Overview } from "./ideaops-overview";
-import { CreateModal, ProjectDrawer } from "./ideaops-project-detail";
+import {
+  ChangePasswordModal,
+  ConfirmProjectDelete,
+  CreateModal,
+  ProjectDrawer,
+} from "./ideaops-project-detail";
 import { AuditLogs, Integrations, Members } from "./ideaops-settings";
 import { AppShell, type View } from "./ideaops-shell";
 import {
@@ -25,7 +33,7 @@ import {
   type ToastTone,
 } from "./ideaops-ui";
 
-import { clearSession, getSession } from "@/lib/session";
+import { clearSession, getSession, setSession } from "@/lib/session";
 import { APIError, api } from "@/lib/api";
 
 type ToastState = { id: number; text: string; tone: ToastTone };
@@ -46,15 +54,19 @@ export function IdeaOpsDashboard({
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [view, setView] = React.useState<View>(initialView);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<Project | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [tagFilter, setTagFilter] = React.useState(ALL_TAGS);
   const [isCreateOpen, setCreateOpen] = React.useState(false);
+  const [isPasswordOpen, setPasswordOpen] = React.useState(false);
   const [aiLoading, setAiLoading] = React.useState<string | null>(null);
   const [toast, setToast] = React.useState<ToastState | null>(null);
   const [logs, setLogs] = React.useState<AuditLog[]>([]);
   const [lastSynced, setLastSynced] = React.useState<Date | null>(null);
   const [toastHost, setToastHost] = React.useState<Element | null>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const refreshSequence = React.useRef(0);
 
   const notify = React.useCallback(
     (text: string, tone: ToastTone = "success") => {
@@ -64,11 +76,14 @@ export function IdeaOpsDashboard({
   );
 
   const refresh = React.useCallback(async () => {
+    const requestID = ++refreshSequence.current;
     const next = await api.bootstrap();
 
-    setState(next);
-    setLastSynced(new Date());
-    setLoadError(null);
+    if (requestID === refreshSequence.current) {
+      setState(next);
+      setLastSynced(new Date());
+      setLoadError(null);
+    }
 
     return next;
   }, []);
@@ -94,16 +109,43 @@ export function IdeaOpsDashboard({
         setLoadError(messageOf(error, "加载工作区失败"));
       })
       .finally(() => setHydrated(true));
-    const timer = window.setInterval(() => {
+    const sync = () => {
+      if (document.visibilityState === "hidden") return;
       refresh().catch((error: unknown) => {
         if (isUnauthorized(error)) leave();
       });
-    }, 4000);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") sync();
+    };
+    const timer = window.setInterval(sync, 10000);
 
-    return () => window.clearInterval(timer);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [leave, refresh]);
 
   const isAdmin = state?.currentUser.role === "admin";
+  const canCreateProject = Boolean(
+    state && (isAdmin || state.workspace.allowMemberProjectCreate),
+  );
+
+  React.useEffect(() => {
+    if (initialView !== "overview") return;
+    const requested = new URLSearchParams(window.location.search).get("view");
+    const valid: View[] = [
+      "overview",
+      "documents",
+      "members",
+      "logs",
+      "integrations",
+    ];
+
+    if (valid.includes(requested as View)) setView(requested as View);
+  }, [initialView]);
 
   React.useEffect(() => {
     if (view !== "logs" || !isAdmin) return;
@@ -127,8 +169,10 @@ export function IdeaOpsDashboard({
 
       return;
     }
-    setToastHost(document.querySelector("dialog[open]") ?? document.body);
-  }, [toast, selectedId, isCreateOpen]);
+    const dialogs = document.querySelectorAll("dialog[open]");
+
+    setToastHost(dialogs.item(dialogs.length - 1) ?? document.body);
+  }, [toast, selectedId, isCreateOpen, deleteTarget, isPasswordOpen]);
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -153,6 +197,10 @@ export function IdeaOpsDashboard({
   );
   const selectedProject =
     projects.find((project) => project.id === selectedId) ?? null;
+  const openProject = (id: string) => {
+    if (projects.some((project) => project.id === id)) setSelectedId(id);
+    else notify("该项目已删除或当前不可用", "info");
+  };
   const filteredProjects = React.useMemo(
     () =>
       projects.filter((project) => {
@@ -181,6 +229,58 @@ export function IdeaOpsDashboard({
         project.owner === state.currentUser.name ||
         project.members.includes(state.currentUser.name)),
     );
+  const canDeleteProject = (project: Project) =>
+    Boolean(
+      state &&
+      (isAdmin ||
+        project.ownerId === state.currentUser.id ||
+        (!project.ownerId && project.owner === state.currentUser.name)),
+    );
+
+  const deleteProject = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await api.deleteProject(deleteTarget.id);
+      const deletedID = deleteTarget.id;
+
+      setSelectedId(null);
+      setDeleteTarget(null);
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              projects: current.projects.filter(
+                (item) => item.id !== deletedID,
+              ),
+            }
+          : current,
+      );
+      notify("项目及关联数据已删除");
+    } catch (error) {
+      notify(messageOf(error, "项目删除失败"), "error");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const saveProjectDetails = async (
+    project: Project,
+    input: Pick<
+      Project,
+      "title" | "summary" | "description" | "tags" | "members"
+    >,
+  ) => {
+    try {
+      const updated = await api.updateProject(project.id, input);
+
+      updateProject(project.id, updated);
+      notify("项目资料与成员已更新");
+    } catch (error) {
+      notify(messageOf(error, "项目设置保存失败"), "error");
+      throw error;
+    }
+  };
 
   const updateProject = (id: string, update: Partial<Project>) => {
     setState((current) =>
@@ -214,6 +314,23 @@ export function IdeaOpsDashboard({
     return null;
   };
 
+  const waitForAIJob = async (jobId: string) => {
+    const next = await waitForChange((snapshot) => {
+      const job = snapshot.aiJobs.find((item) => item.id === jobId);
+
+      return Boolean(
+        job && (job.status === "succeeded" || job.status === "failed"),
+      );
+    }, 320);
+    const job = next?.aiJobs.find((item) => item.id === jobId);
+
+    if (!job) throw new Error("AI 任务超时，请在系统设置的任务记录中查看状态");
+    if (job.status === "failed")
+      throw new Error(job.error || "AI 任务执行失败");
+
+    return next;
+  };
+
   const moveProject = async (id: string, status: ProjectStatus) => {
     const project = projects.find((item) => item.id === id);
 
@@ -228,6 +345,7 @@ export function IdeaOpsDashboard({
                   id: `n-${Date.now()}`,
                   title: "项目状态已更新",
                   detail: `${project.title} · ${STATUS_META[status].label}`,
+                  projectId: project.id,
                   time: "刚刚",
                   read: false,
                   type: "status",
@@ -250,18 +368,9 @@ export function IdeaOpsDashboard({
   const runAIAnalysis = async (project: Project) => {
     setAiLoading(project.id);
     try {
-      const baseline = project.comments.length;
+      const queued = await api.analyzeProject(project.id);
 
-      await api.analyzeProject(project.id);
-      const next = await waitForChange((snapshot) => {
-        const updated = snapshot.projects.find(
-          (item) => item.id === project.id,
-        );
-
-        return Boolean(updated && updated.comments.length > baseline);
-      });
-
-      if (!next) throw new Error("AI 分析超时，请稍后刷新");
+      await waitForAIJob(queued.jobId);
       notify("AI 已完成分析并写入评论区");
     } catch (error) {
       notify(messageOf(error, "AI 分析失败"), "error");
@@ -276,19 +385,22 @@ export function IdeaOpsDashboard({
     replyTo?: string,
   ) => {
     if (!body.trim()) return;
-    const project = projects.find((item) => item.id === projectId);
-    const baseline = project?.comments.length ?? 0;
-
     try {
-      await api.createComment(projectId, body.trim(), replyTo);
-      await refresh();
-      notify("评论已发布，AI 正在回复", "info");
-      setAiLoading(projectId);
-      void waitForChange((snapshot) => {
-        const updated = snapshot.projects.find((item) => item.id === projectId);
+      const created = await api.createComment(projectId, body.trim(), replyTo);
 
-        return Boolean(updated && updated.comments.length > baseline + 1);
-      }).finally(() => setAiLoading(null));
+      await refresh();
+      if (created.aiStatus === "queued") {
+        notify("评论已发布，AI 正在回复", "info");
+        setAiLoading(projectId);
+        void waitForAIJob(created.jobId ?? "")
+          .then(() => notify("AI 回复已完成"))
+          .catch((error: unknown) =>
+            notify(messageOf(error, "AI 回复失败"), "error"),
+          )
+          .finally(() => setAiLoading(null));
+      } else {
+        notify("评论已发布；在评论中使用 @AI 可请求分析", "info");
+      }
     } catch (error) {
       setAiLoading(null);
       notify(messageOf(error, "评论发布失败"), "error");
@@ -300,31 +412,37 @@ export function IdeaOpsDashboard({
     const form = new FormData(event.currentTarget);
     const title = String(form.get("title") ?? "").trim();
     const summary = String(form.get("summary") ?? "").trim();
-    const tagsValue = String(form.get("tags") ?? "AI");
+    const description = String(form.get("description") ?? "").trim();
+    const tagsValue = String(form.get("tags") ?? "");
 
     if (!title || !summary) return false;
     try {
       const created = await api.createProject({
         title,
         summary,
+        description,
         tags: tagsValue
           .split(",")
           .map((tag) => tag.trim())
           .filter(Boolean),
+        members: form.getAll("members").map(String),
       });
 
       await refresh();
       setCreateOpen(false);
       setSelectedId(created.id);
-      notify("想法已加入看板，AI 正在分析", "info");
-      setAiLoading(created.id);
-      void waitForChange((snapshot) => {
-        const project = snapshot.projects.find(
-          (item) => item.id === created.id,
-        );
-
-        return Boolean(project && project.aiLabel !== "AI 分析中");
-      }).finally(() => setAiLoading(null));
+      if (created.aiStatus === "queued" && created.jobId) {
+        notify("想法已加入看板，AI 正在分析", "info");
+        setAiLoading(created.id);
+        void waitForAIJob(created.jobId)
+          .then(() => notify("新项目 AI 分析已完成"))
+          .catch((error: unknown) =>
+            notify(messageOf(error, "AI 分析失败"), "error"),
+          )
+          .finally(() => setAiLoading(null));
+      } else {
+        notify("想法已加入看板，可稍后手动运行 AI 分析");
+      }
 
       return true;
     } catch (error) {
@@ -336,18 +454,9 @@ export function IdeaOpsDashboard({
 
   const generateDocument = async (project: Project) => {
     try {
-      const baseline = project.documentVersions.length;
+      const queued = await api.generateDocument(project.id);
 
-      await api.generateDocument(project.id);
-      const next = await waitForChange((snapshot) => {
-        const updated = snapshot.projects.find(
-          (item) => item.id === project.id,
-        );
-
-        return Boolean(updated && updated.documentVersions.length > baseline);
-      });
-
-      if (!next) throw new Error("文档生成超时，请稍后刷新");
+      await waitForAIJob(queued.jobId);
       notify("AI 已生成新的项目文档");
     } catch (error) {
       notify(messageOf(error, "文档生成失败"), "error");
@@ -411,27 +520,66 @@ export function IdeaOpsDashboard({
     notify("测试消息已发送");
   };
 
-  const saveAIPrompts = async (
-    analysisPrompt: string,
-    documentPrompt: string,
-  ) => {
-    await api.updateAIPrompts({ analysisPrompt, documentPrompt });
+  const saveAISettings = async (input: AISettingsInput) => {
+    const saved = await api.updateAISettings(input);
+
     setState((current) =>
       current
         ? {
             ...current,
-            aiAnalysisPrompt: analysisPrompt,
-            aiDocumentPrompt: documentPrompt,
+            ai: saved,
+            aiEnabled: Boolean(
+              saved.enabled &&
+              saved.apiKeyConfigured &&
+              saved.baseUrl &&
+              saved.model,
+            ),
           }
         : current,
     );
-    notify("AI Prompt 已保存");
+    notify("AI 配置已保存并生效");
+
+    return saved;
   };
 
-  const addMember = async (name: string, email: string) => {
-    await api.createUser({ name, email, role: "member" });
+  const testAISettings = async (input: AISettingsInput) => {
+    const result = await api.testAISettings(input);
+
+    notify("AI 服务连接成功");
+
+    return result;
+  };
+
+  const listAIModels = async (input: AISettingsInput) => {
+    const result = await api.listAIModels(input);
+
+    return result.models;
+  };
+
+  const saveWorkspace = async (input: WorkspaceSettings) => {
+    const saved = await api.updateWorkspace(input);
+
+    setState((current) =>
+      current ? { ...current, workspace: saved } : current,
+    );
+    notify("工作区设置已保存");
+  };
+
+  const addMember = async (
+    name: string,
+    email: string,
+    password: string,
+    role: UserRole,
+  ) => {
+    await api.createUser({ name, email, password, role });
     await refresh();
     notify("成员已添加");
+  };
+
+  const changeMemberRole = async (id: string, role: UserRole) => {
+    await api.updateUser(id, { role });
+    await refresh();
+    notify("成员角色已更新");
   };
 
   const toggleMember = async (id: string, active: boolean) => {
@@ -445,10 +593,39 @@ export function IdeaOpsDashboard({
     notify("密码已重置");
   };
 
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string,
+  ) => {
+    const session = await api.changePassword(currentPassword, newPassword);
+
+    setSession(session);
+    setState((current) =>
+      current ? { ...current, currentUser: session.user } : current,
+    );
+    setPasswordOpen(false);
+    notify("密码已修改，其他会话已失效");
+  };
+
   const uploadImage = async (file: File) => {
     const result = await api.upload(file);
 
     return result.url;
+  };
+
+  const navigate = (next: View) => {
+    if (next === "board") {
+      if (initialView !== "board") window.location.href = "/board";
+      else setView("board");
+
+      return;
+    }
+    if (initialView === "board") {
+      window.location.href = next === "overview" ? "/" : `/?view=${next}`;
+
+      return;
+    }
+    setView(next);
   };
 
   if (!hydrated) return <LoadingScreen label="正在加载工作区…" />;
@@ -492,26 +669,33 @@ export function IdeaOpsDashboard({
       searchRef={searchRef}
       user={state.currentUser}
       view={view}
+      workspaceDescription={state.workspace.description}
+      workspaceName={state.workspace.name}
+      onChangePassword={() => setPasswordOpen(true)}
       onLogout={leave}
       onMarkRead={markNotificationsRead}
-      onNavigate={setView}
+      onNavigate={navigate}
       onQuery={setQuery}
+      onSelectProject={openProject}
     >
       {view === "overview" ? (
         <Overview
+          canCreate={canCreateProject}
           isFiltered={query.trim() !== ""}
           projects={filteredProjects}
           state={state}
           onClearFilter={() => setQuery("")}
           onCreate={() => setCreateOpen(true)}
           onMarkRead={markNotificationsRead}
-          onNavigate={(next) => setView(next)}
-          onSelect={setSelectedId}
+          onNavigate={navigate}
+          onSelect={openProject}
         />
       ) : null}
       {view === "board" ? (
         <Board
           aiLoading={aiLoading}
+          canCreate={canCreateProject}
+          canDelete={canDeleteProject}
           canEdit={canEditProject}
           isFiltered={isFiltered}
           projects={filteredProjects}
@@ -521,23 +705,27 @@ export function IdeaOpsDashboard({
           onAnalyze={runAIAnalysis}
           onClearFilter={clearFilter}
           onCreate={() => setCreateOpen(true)}
+          onDelete={setDeleteTarget}
           onMove={moveProject}
-          onSelect={setSelectedId}
+          onSelect={openProject}
         />
       ) : null}
       {view === "documents" ? (
         <Documents
           projects={state.projects}
           onGenerate={generateDocument}
-          onSelect={setSelectedId}
+          onSelect={openProject}
         />
       ) : null}
       {view === "integrations" ? (
         <Integrations
           state={state}
+          onListModels={listAIModels}
           onSave={saveWebhook}
-          onSavePrompts={saveAIPrompts}
+          onSaveAI={saveAISettings}
+          onSaveWorkspace={saveWorkspace}
           onTest={testWebhook}
+          onTestAI={testAISettings}
           onToast={notify}
         />
       ) : null}
@@ -546,6 +734,7 @@ export function IdeaOpsDashboard({
           state={state}
           onAdd={addMember}
           onReset={resetPassword}
+          onRole={changeMemberRole}
           onToast={notify}
           onToggle={toggleMember}
         />
@@ -555,23 +744,44 @@ export function IdeaOpsDashboard({
       {selectedProject ? (
         <ProjectDrawer
           aiLoading={aiLoading === selectedProject.id}
+          canDelete={canDeleteProject(selectedProject)}
           canEdit={canEditProject(selectedProject)}
           currentUserInitials={state.currentUser.initials}
           currentUserName={state.currentUser.name}
           project={selectedProject}
+          users={state.users}
           onAnalyze={runAIAnalysis}
           onClose={() => setSelectedId(null)}
           onComment={addComment}
+          onDelete={setDeleteTarget}
           onGenerate={generateDocument}
           onMove={moveProject}
           onSaveDocument={saveDocument}
+          onUpdate={saveProjectDetails}
           onUpload={uploadImage}
         />
       ) : null}
       {isCreateOpen ? (
         <CreateModal
+          users={state.users}
           onClose={() => setCreateOpen(false)}
           onSubmit={createProject}
+        />
+      ) : null}
+      {isPasswordOpen ? (
+        <ChangePasswordModal
+          onClose={() => setPasswordOpen(false)}
+          onSubmit={changePassword}
+        />
+      ) : null}
+      {deleteTarget ? (
+        <ConfirmProjectDelete
+          busy={deleting}
+          project={deleteTarget}
+          onCancel={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+          onConfirm={() => void deleteProject()}
         />
       ) : null}
       {toast && toastHost
