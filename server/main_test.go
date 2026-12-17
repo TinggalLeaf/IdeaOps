@@ -544,3 +544,38 @@ func TestNotificationProjectLinksAndReadIsolation(t *testing.T) {
 		t.Fatal("admin read operation changed another user's notification")
 	}
 }
+
+func TestOnlyAdminsCanDeleteAIComments(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	member := addTestUser(t, s, "u-member", "普通成员", "member@example.com", "member")
+	projectID := createTestProject(t, s, admin, "AI 评论管理")
+	for _, comment := range []struct {
+		id string
+		ai bool
+	}{{"c-human", false}, {"c-ai", true}} {
+		_, err := s.db.Exec("INSERT INTO comments(id,project_id,author,initials,body,created_at,is_ai) VALUES(?,?,?,?,?,?,?)", comment.id, projectID, "作者", "作", "内容", "刚刚", comment.ai)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name      string
+		user      User
+		commentID string
+		want      int
+	}{{"member AI", member, "c-ai", http.StatusForbidden}, {"admin human", admin, "c-human", http.StatusForbidden}, {"admin AI", admin, "c-ai", http.StatusNoContent}, {"missing", admin, "c-ai", http.StatusNotFound}} {
+		req := httptest.NewRequest(http.MethodDelete, "/api/projects/"+projectID+"/comments/"+test.commentID, nil)
+		req.Header.Set("Authorization", "Bearer "+s.token(test.user.ID, test.user.Role))
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		if res.Code != test.want {
+			t.Fatalf("%s status = %d, want %d: %s", test.name, res.Code, test.want, res.Body.String())
+		}
+	}
+	var humanCount int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM comments WHERE id='c-human'").Scan(&humanCount)
+	if humanCount != 1 {
+		t.Fatal("human comment was deleted")
+	}
+}

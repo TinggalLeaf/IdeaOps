@@ -201,6 +201,11 @@ export function IdeaOpsDashboard({
     if (projects.some((project) => project.id === id)) setSelectedId(id);
     else notify("该项目已删除或当前不可用", "info");
   };
+  const openProjectPage = (id: string) => {
+    if (projects.some((project) => project.id === id)) {
+      window.location.href = `/project?id=${encodeURIComponent(id)}`;
+    } else notify("该项目已删除或当前不可用", "info");
+  };
   const filteredProjects = React.useMemo(
     () =>
       projects.filter((project) => {
@@ -676,7 +681,7 @@ export function IdeaOpsDashboard({
       onMarkRead={markNotificationsRead}
       onNavigate={navigate}
       onQuery={setQuery}
-      onSelectProject={openProject}
+      onSelectProject={openProjectPage}
     >
       {view === "overview" ? (
         <Overview

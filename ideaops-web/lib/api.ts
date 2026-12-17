@@ -72,6 +72,10 @@ export const api = {
     });
   },
 
+  getProject(id: string) {
+    return request<Project>(`/projects/${id}`);
+  },
+
   createProject(input: {
     title: string;
     summary: string;
@@ -109,6 +113,12 @@ export const api = {
 
   deleteProject(id: string) {
     return request<void>(`/projects/${id}`, { method: "DELETE" });
+  },
+
+  deleteAIComment(projectId: string, commentId: string) {
+    return request<void>(`/projects/${projectId}/comments/${commentId}`, {
+      method: "DELETE",
+    });
   },
 
   createComment(id: string, body: string, replyTo?: string) {

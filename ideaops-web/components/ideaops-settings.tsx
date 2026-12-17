@@ -26,6 +26,7 @@ const ACTION_LABELS: Record<string, string> = {
   "project.analyze": "AI 分析",
   "project.analyze.failed": "AI 分析失败",
   "comment.create": "发布评论",
+  "comment.ai.delete": "删除 AI 回复",
   "document.save": "保存文档",
   "document.generate": "生成文档",
   "document.generate.queued": "触发文档生成",

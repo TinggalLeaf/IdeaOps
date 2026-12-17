@@ -340,6 +340,16 @@ export function ProjectDrawer({
           <h2>{project.title}</h2>
         </div>
         <div className="drawer-head-actions">
+          <button
+            className="btn btn-ghost btn-sm"
+            type="button"
+            onClick={() => {
+              window.location.href = `/project?id=${encodeURIComponent(project.id)}`;
+            }}
+          >
+            <Icon name="external" size={15} />
+            项目页面
+          </button>
           {canDelete ? (
             <button
               aria-label="删除项目"

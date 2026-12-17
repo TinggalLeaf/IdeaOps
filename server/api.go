@@ -118,6 +118,10 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if len(parts) == 5 && parts[3] == "comments" && r.Method == http.MethodDelete {
+		s.deleteAIComment(w, r, id, parts[4])
+		return
+	}
 	if len(parts) == 5 && parts[3] == "documents" && parts[4] == "generate" && r.Method == http.MethodPost {
 		s.generateDocument(w, r, id)
 		return
@@ -352,6 +356,35 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 		go s.runAnalysisJob(jobID, id, "comment")
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": commentID, "aiStatus": aiStatus, "jobId": jobID})
+}
+
+func (s *Server) deleteAIComment(w http.ResponseWriter, r *http.Request, projectID, commentID string) {
+	if currentClaims(r).Role != "admin" {
+		writeError(w, http.StatusForbidden, "仅管理员可以删除 AI 回复")
+		return
+	}
+	var isAI bool
+	err := s.db.QueryRow("SELECT is_ai FROM comments WHERE id=? AND project_id=?", commentID, projectID).Scan(&isAI)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "评论不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !isAI {
+		writeError(w, http.StatusForbidden, "该接口仅用于删除 AI 回复")
+		return
+	}
+	if _, err := s.db.Exec("DELETE FROM comments WHERE id=? AND project_id=? AND is_ai=1", commentID, projectID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	current, _ := s.currentUser(r)
+	_, _ = s.db.Exec("UPDATE projects SET updated_at='刚刚' WHERE id=?", projectID)
+	s.audit(current.Name, "comment.ai.delete", projectID, commentID)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) analyzeProject(w http.ResponseWriter, r *http.Request, id string) {

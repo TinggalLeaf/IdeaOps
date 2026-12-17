@@ -7,6 +7,7 @@
 - 工作台总览：项目统计、阶段分布、健康度、标签和团队动态。
 - 独立项目看板 `/board`：五阶段拖拽、标签筛选、项目创建与详情。
 - 项目协作：资料编辑、成员分配、评论回复、`@AI` 分析、Markdown 文档与版本 Diff。
+- 独立项目页：`/project?id=...` 提供 GitHub Issue 式正文、讨论时间线和项目侧栏，管理员可删除 AI 回复。
 - 项目权限：项目成员可编辑，仅管理员和创建者可删除；删除会清理关联讨论、文档和 AI 任务。
 - OpenAI 兼容 AI：自定义 API 地址、密钥、模型、Temperature、Token、超时和 Prompt，支持未保存配置测试。
 - AI 工作流：可选的新项目自动分析、定时增量文档、`@AI` 回复；异步任务记录真实状态和错误，不生成回退评分。
@@ -114,6 +115,7 @@ cd ideaops-web && pnpm build:static
 - `POST /api/projects`
 - `GET|PATCH|DELETE /api/projects/{id}`
 - `POST /api/projects/{id}/comments`
+- `DELETE /api/projects/{id}/comments/{commentId}`（仅管理员删除 AI 回复）
 - `POST /api/projects/{id}/analyze`
 - `POST /api/projects/{id}/documents`
 - `POST /api/projects/{id}/documents/generate`
