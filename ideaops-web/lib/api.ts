@@ -1,0 +1,157 @@
+import type {
+  AppState,
+  AuditLog,
+  DocumentVersion,
+  ProjectStatus,
+  User,
+} from "@/components/ideaops-types";
+import { getSession, type Session } from "./session";
+
+export class APIError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getSession()?.token;
+  const headers = new Headers(options.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (options.body && !(options.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(
+    path.startsWith("/api/") ? path : `/api${path}`,
+    {
+      ...options,
+      headers,
+    },
+  );
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    throw new APIError(
+      payload?.error ?? `请求失败 (${response.status})`,
+      response.status,
+    );
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const api = {
+  async login(email: string, password: string) {
+    return request<Session>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  bootstrap() {
+    return request<AppState>("/bootstrap");
+  },
+
+  createProject(input: { title: string; summary: string; tags: string[] }) {
+    return request<{ id: string }>("/projects", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateProject(id: string, status: ProjectStatus) {
+    return request<{ updated: boolean }>(`/projects/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+  },
+
+  createComment(id: string, body: string, replyTo?: string) {
+    return request<{ id: string }>(`/projects/${id}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body, replyTo }),
+    });
+  },
+
+  analyzeProject(id: string) {
+    return request<{ status: string }>(`/projects/${id}/analyze`, {
+      method: "POST",
+    });
+  },
+
+  generateDocument(id: string) {
+    return request<{ status: string }>(`/projects/${id}/documents/generate`, {
+      method: "POST",
+    });
+  },
+
+  saveDocument(id: string, content: string, changeSummary: string) {
+    return request<DocumentVersion>(`/projects/${id}/documents`, {
+      method: "POST",
+      body: JSON.stringify({ content, changeSummary }),
+    });
+  },
+
+  updateWebhook(input: { url: string; enabled: boolean; events: string[] }) {
+    return request<{ updated: boolean }>("/settings/webhook", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  },
+
+  testWebhook() {
+    return request<{ sent: boolean }>("/settings/webhook/test", {
+      method: "POST",
+    });
+  },
+
+  updateAIPrompts(input: { analysisPrompt: string; documentPrompt: string }) {
+    return request<{ updated: boolean }>("/settings/ai", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  },
+
+  createUser(input: { name: string; email: string; role?: string }) {
+    return request<{ id: string }>("/admin/users", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateUser(
+    id: string,
+    input: { active?: boolean; password?: string; role?: string },
+  ) {
+    return request<{ updated: boolean }>(`/admin/users/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  },
+
+  listUsers() {
+    return request<User[]>("/admin/users");
+  },
+
+  listLogs() {
+    return request<AuditLog[]>("/admin/logs");
+  },
+
+  markNotificationsRead() {
+    return request<{ updated: boolean }>("/notifications/read", {
+      method: "POST",
+    });
+  },
+
+  async upload(file: File) {
+    const body = new FormData();
+    body.append("file", file);
+    return request<{ url: string; name: string }>("/uploads", {
+      method: "POST",
+      body,
+    });
+  },
+};

@@ -1,0 +1,14 @@
+data/*.db
+data/*.db-*
+data/uploads/
+ideaops-web/node_modules/
+ideaops-web/.next/
+ideaops-web/out/
+ideaops-web/tsconfig.tsbuildinfo
+server/web/dist/*
+!server/web/dist/.gitkeep
+bin/
+*.log
+.env
+.env.*
+!.env.example

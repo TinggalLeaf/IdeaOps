@@ -1,0 +1,25 @@
+services:
+  ideaops:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+    env_file:
+      - .env
+    environment:
+      PORT: 8080
+      IDEAOPS_DB: ${IDEAOPS_DB_CONTAINER:-/app/data/ideaops.db}
+      IDEAOPS_UPLOAD_DIR: ${IDEAOPS_UPLOAD_DIR_CONTAINER:-/app/data/uploads}
+    ports:
+      - "${APP_PORT:-80}:8080"
+    volumes:
+      - ideaops-data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  ideaops-data:
