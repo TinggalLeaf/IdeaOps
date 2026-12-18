@@ -259,6 +259,13 @@ export function ProjectDrawer({
   const activeDiff = activeVersion
     ? diffLines(previousVersion?.content ?? "", activeVersion.content)
     : [];
+  const diffAdditions = activeDiff.filter(
+    (line) => line.type === "added",
+  ).length;
+  const diffDeletions = activeDiff.filter(
+    (line) => line.type === "removed",
+  ).length;
+  const hasDiffChanges = diffAdditions > 0 || diffDeletions > 0;
   const aiComment = [...project.comments].reverse().find((item) => item.isAI);
   const visibleTabs = DRAWER_TABS.filter(
     (item) => item.id !== "settings" || canEdit,
@@ -783,28 +790,66 @@ export function ProjectDrawer({
                 {docTab === "latest" && activeVersion ? (
                   <MarkdownView content={activeVersion.content} />
                 ) : (
-                  <pre className="diff-view">
-                    {activeDiff.length === 0 ? (
-                      <span className="diff-same">
-                        该版本是首个版本，暂无对比基线。
-                      </span>
-                    ) : (
-                      activeDiff.map((line, index) => (
-                        <span
-                          key={`${line.type}-${index}`}
-                          className={`diff-${line.type}`}
-                        >
-                          {line.type === "added"
-                            ? "+ "
-                            : line.type === "removed"
-                              ? "- "
-                              : "  "}
-                          {line.text || " "}
-                          {"\n"}
+                  <div className="diff-card">
+                    <div className="diff-summary">
+                      <div>
+                        <Icon name="history" size={15} />
+                        <strong>
+                          {previousVersion?.label ?? "空文档"} →{" "}
+                          {activeVersion?.label}
+                        </strong>
+                        <span>
+                          {previousVersion ? "逐行对比" : "首个版本全部新增"}
                         </span>
-                      ))
+                      </div>
+                      <div
+                        aria-label={`${diffAdditions} 行新增，${diffDeletions} 行删除`}
+                        className="diff-counts"
+                      >
+                        <span className="diff-add-count">+{diffAdditions}</span>
+                        <span className="diff-delete-count">
+                          −{diffDeletions}
+                        </span>
+                      </div>
+                    </div>
+                    {hasDiffChanges ? (
+                      <div
+                        aria-label="文档逐行变更对比"
+                        className="diff-view"
+                        role="table"
+                      >
+                        {activeDiff.map((line, index) => (
+                          <div
+                            key={`${line.type}-${line.oldLine ?? "new"}-${line.newLine ?? "old"}-${index}`}
+                            className={`diff-line diff-${line.type}`}
+                            role="row"
+                          >
+                            <span className="diff-line-number" role="cell">
+                              {line.oldLine ?? ""}
+                            </span>
+                            <span className="diff-line-number" role="cell">
+                              {line.newLine ?? ""}
+                            </span>
+                            <span className="diff-marker" role="cell">
+                              {line.type === "added"
+                                ? "+"
+                                : line.type === "removed"
+                                  ? "−"
+                                  : ""}
+                            </span>
+                            <span className="diff-line-text" role="cell">
+                              {line.text || " "}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="diff-empty">
+                        <Icon name="checkCircle" size={17} />
+                        两个版本没有文本差异
+                      </div>
                     )}
-                  </pre>
+                  </div>
                 )}
               </>
             ) : (
