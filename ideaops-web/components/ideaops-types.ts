@@ -1,5 +1,32 @@
 export type ProjectStatus = "idea" | "analysis" | "doing" | "done" | "paused";
-export type UserRole = "admin" | "member";
+export type UserRole = "admin" | "member" | "guest";
+export type TeamRole = "owner" | "member" | "admin";
+
+export type Team = {
+  id: string;
+  name: string;
+  description: string;
+  ownerId: string;
+  ownerName: string;
+  role: TeamRole;
+  memberCount: number;
+  projectCount: number;
+  createdAt: string;
+  webhookUrl: string;
+  webhookAppUrl: string;
+  webhookEnabled: boolean;
+  webhookEvents: string[];
+};
+
+export type TeamMember = User & {
+  teamRole: "owner" | "member";
+  joinedAt: string;
+};
+
+export type TeamDetail = Team & {
+  members: TeamMember[];
+  projects: Project[];
+};
 
 export type User = {
   id: string;
@@ -9,6 +36,7 @@ export type User = {
   initials: string;
   active: boolean;
   lastSeen: string;
+  teamNames?: string[];
 };
 
 export type Comment = {
@@ -31,6 +59,8 @@ export type DocumentVersion = {
 
 export type Project = {
   id: string;
+  teamId: string;
+  teamName: string;
   title: string;
   summary: string;
   description: string;
@@ -111,12 +141,14 @@ export type AppState = {
   currentUser: User;
   users: User[];
   projects: Project[];
+  teams: Team[];
   notifications: Notification[];
   workspace: WorkspaceSettings;
   aiEnabled: boolean;
   ai: AISettings;
   aiJobs: AIJob[];
   webhookUrl: string;
+  webhookAppUrl: string;
   webhookEnabled: boolean;
   webhookEvents: string[];
 };

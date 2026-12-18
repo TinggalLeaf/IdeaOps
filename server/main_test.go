@@ -63,9 +63,55 @@ func addTestUser(t *testing.T, s *Server, id, name, email, role string) User {
 	return user
 }
 
+func createAdditionalTestTeam(t *testing.T, s *Server, user User, name string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"name": name, "description": "额外团队"})
+	req := httptest.NewRequest(http.MethodPost, "/api/teams", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.token(user.ID, user.Role))
+	res := httptest.NewRecorder()
+	s.withAuth(s.teamRoute)(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create additional team status = %d: %s", res.Code, res.Body.String())
+	}
+	var team Team
+	_ = json.Unmarshal(res.Body.Bytes(), &team)
+	return team.ID
+}
+
+func ensureTestTeam(t *testing.T, s *Server, user User) string {
+	t.Helper()
+	teams, err := s.teamsForUser(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(teams) > 0 {
+		return teams[0].ID
+	}
+	body, _ := json.Marshal(map[string]string{"name": user.Name + "的测试团队", "description": "团队隔离测试"})
+	req := httptest.NewRequest(http.MethodPost, "/api/teams", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.token(user.ID, user.Role))
+	res := httptest.NewRecorder()
+	s.withAuth(s.teamRoute)(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create team status = %d: %s", res.Code, res.Body.String())
+	}
+	var team Team
+	_ = json.Unmarshal(res.Body.Bytes(), &team)
+	return team.ID
+}
+
+func addUserToTestTeam(t *testing.T, s *Server, teamID, userID, role string) {
+	t.Helper()
+	_, err := s.db.Exec("INSERT INTO team_members(team_id,user_id,role,joined_at) VALUES(?,?,?,?)", teamID, userID, role, time.Now().Format("2006-01-02 15:04:05"))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func createTestProject(t *testing.T, s *Server, user User, title string) string {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"title": title, "summary": "用于验证项目流程", "description": "完整的项目描述", "tags": []string{"测试"}})
+	teamID := ensureTestTeam(t, s, user)
+	body, _ := json.Marshal(map[string]any{"teamId": teamID, "title": title, "summary": "用于验证项目流程", "description": "完整的项目描述", "tags": []string{"测试"}})
 	req := httptest.NewRequest(http.MethodPost, "/api/projects", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+s.token(user.ID, user.Role))
 	req.Header.Set("Content-Type", "application/json")
@@ -142,7 +188,7 @@ func TestMembersCanOnlyEditParticipatingProjects(t *testing.T) {
 		projectID string
 		user      User
 		want      int
-	}{{otherID, member, http.StatusForbidden}, {ownID, member, http.StatusOK}, {adminID, member, http.StatusForbidden}, {adminID, admin, http.StatusOK}} {
+	}{{otherID, member, http.StatusNotFound}, {ownID, member, http.StatusOK}, {adminID, member, http.StatusNotFound}, {adminID, admin, http.StatusOK}} {
 		req := httptest.NewRequest(http.MethodPatch, "/api/projects/"+test.projectID, bytes.NewBufferString(`{"status":"doing"}`))
 		req.Header.Set("Authorization", "Bearer "+s.token(test.user.ID, test.user.Role))
 		req.Header.Set("Content-Type", "application/json")
@@ -252,7 +298,7 @@ func TestProjectDeleteRequiresCreatorOrAdmin(t *testing.T) {
 	for _, test := range []struct {
 		user User
 		want int
-	}{{other, http.StatusForbidden}, {creator, http.StatusNoContent}} {
+	}{{other, http.StatusNotFound}, {creator, http.StatusNoContent}} {
 		req := httptest.NewRequest(http.MethodDelete, "/api/projects/"+projectID, nil)
 		req.Header.Set("Authorization", "Bearer "+s.token(test.user.ID, test.user.Role))
 		res := httptest.NewRecorder()
@@ -403,6 +449,8 @@ func TestProjectMemberManagementChangesEditPermission(t *testing.T) {
 	creator := addTestUser(t, s, "u-creator", "创建者", "creator@example.com", "member")
 	member := addTestUser(t, s, "u-member", "协作成员", "member@example.com", "member")
 	projectID := createTestProject(t, s, creator, "成员协作")
+	project, _ := s.projectByID(projectID)
+	addUserToTestTeam(t, s, project.TeamID, member.ID, "member")
 	body := bytes.NewBufferString(`{"title":"成员协作","summary":"用于验证项目流程","description":"完整的项目描述","members":["创建者","协作成员"]}`)
 	req := httptest.NewRequest(http.MethodPatch, "/api/projects/"+projectID, body)
 	req.Header.Set("Authorization", "Bearer "+s.token(creator.ID, creator.Role))
@@ -426,7 +474,10 @@ func TestWorkspaceCanDisableMemberProjectCreation(t *testing.T) {
 	if err := s.putSetting("allow_member_project_create", "0"); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/projects", bytes.NewBufferString(`{"title":"无权限项目","summary":"不应创建"}`))
+	admin := testUser(t, s, "admin@example.com")
+	teamID := ensureTestTeam(t, s, admin)
+	addUserToTestTeam(t, s, teamID, member.ID, "member")
+	req := httptest.NewRequest(http.MethodPost, "/api/projects", bytes.NewBufferString(`{"teamId":"`+teamID+`","title":"无权限项目","summary":"不应创建"}`))
 	req.Header.Set("Authorization", "Bearer "+s.token(member.ID, member.Role))
 	res := httptest.NewRecorder()
 	s.withAuth(s.projectRoute)(res, req)
@@ -523,6 +574,8 @@ func TestNotificationProjectLinksAndReadIsolation(t *testing.T) {
 	admin := testUser(t, s, "admin@example.com")
 	member := addTestUser(t, s, "u-member", "普通成员", "member@example.com", "member")
 	projectID := createTestProject(t, s, admin, "通知跳转")
+	project, _ := s.projectByID(projectID)
+	addUserToTestTeam(t, s, project.TeamID, member.ID, "member")
 	s.addNotification("测试项目通知", projectID, "status", false, projectID)
 	adminItems, err := s.notifications(admin.ID)
 	if err != nil || len(adminItems) != 1 || adminItems[0].ProjectID != projectID {
@@ -564,7 +617,7 @@ func TestOnlyAdminsCanDeleteAIComments(t *testing.T) {
 		user      User
 		commentID string
 		want      int
-	}{{"member AI", member, "c-ai", http.StatusForbidden}, {"admin human", admin, "c-human", http.StatusForbidden}, {"admin AI", admin, "c-ai", http.StatusNoContent}, {"missing", admin, "c-ai", http.StatusNotFound}} {
+	}{{"member AI", member, "c-ai", http.StatusNotFound}, {"admin human", admin, "c-human", http.StatusForbidden}, {"admin AI", admin, "c-ai", http.StatusNoContent}, {"missing", admin, "c-ai", http.StatusNotFound}} {
 		req := httptest.NewRequest(http.MethodDelete, "/api/projects/"+projectID+"/comments/"+test.commentID, nil)
 		req.Header.Set("Authorization", "Bearer "+s.token(test.user.ID, test.user.Role))
 		res := httptest.NewRecorder()
@@ -577,5 +630,285 @@ func TestOnlyAdminsCanDeleteAIComments(t *testing.T) {
 	_ = s.db.QueryRow("SELECT COUNT(*) FROM comments WHERE id='c-human'").Scan(&humanCount)
 	if humanCount != 1 {
 		t.Fatal("human comment was deleted")
+	}
+}
+
+func TestRichProjectWebhookMarkdownCards(t *testing.T) {
+	s := testServer(t)
+	var messages []string
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			MsgType  string `json:"msgtype"`
+			Markdown struct {
+				Content string `json:"content"`
+			} `json:"markdown"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		if payload.MsgType != "markdown" {
+			t.Errorf("msgtype = %q", payload.MsgType)
+		}
+		messages = append(messages, payload.Markdown.Content)
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer receiver.Close()
+	if err := s.putSettings(map[string]string{"webhook_url": receiver.URL, "webhook_app_url": "https://ideaops.example.com", "webhook_enabled": "1", "webhook_events": "new_idea,document_update,status_change"}); err != nil {
+		t.Fatal(err)
+	}
+	project := Project{ID: "p-123", Title: "知识库 *AI*", Summary: "提升 <检索> 质量", Status: "done"}
+	analysis := aiAnalysis{Score: 91, Label: "优先推进", Comment: "**先验证核心流程**\n> 控制冷启动风险"}
+	if err := s.sendProjectAnalysisWebhook(project, analysis); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sendProjectDocumentWebhook(project, DocumentVersion{Label: "v0.2", ChangeSummary: "补充 **评测计划**"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sendProjectStatusWebhook(project, "已完成"); err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 3 {
+		t.Fatalf("messages = %d", len(messages))
+	}
+	for _, expected := range []string{"### IdeaOps · 新项目 AI 分析", "**知识库 \\*AI\\***", "提升 &lt;检索&gt; 质量", `<font color="info">**91 / 100 · 优先推进**</font>`, "**先验证核心流程**", "[查看项目详情 · 打开 IdeaOps](https://ideaops.example.com/project?id=p-123)"} {
+		if !strings.Contains(messages[0], expected) {
+			t.Errorf("analysis card missing %q:\n%s", expected, messages[0])
+		}
+	}
+	if !strings.Contains(messages[1], "新版本：v0.2") || !strings.Contains(messages[1], `<font color="info">补充 **评测计划**</font>`) {
+		t.Fatalf("document card = %s", messages[1])
+	}
+	if !strings.Contains(messages[2], `<font color="info">**已完成**</font>`) || !strings.Contains(messages[2], "`IDEA-123`") {
+		t.Fatalf("status card = %s", messages[2])
+	}
+}
+
+func TestWebhookRejectsInvalidApplicationURL(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	req := httptest.NewRequest(http.MethodPut, "/api/settings/webhook", bytes.NewBufferString(`{"url":"","appUrl":"javascript:alert(1)","enabled":false,"events":[]}`))
+	req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	res := httptest.NewRecorder()
+	s.withAdmin(s.updateWebhook)(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("invalid app URL status = %d", res.Code)
+	}
+}
+
+func TestDefaultPromptUpgradePreservesCustomTemplates(t *testing.T) {
+	s := testServer(t)
+	if err := s.putSettings(map[string]string{"ai_analysis_prompt": legacyAnalysisPrompt, "ai_document_prompt": legacyDocumentPrompt, "ai_system_prompt": legacySystemPrompt}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.upgradeDefaultPrompts(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.setting("ai_analysis_prompt"); got != defaultAnalysisPrompt || !strings.Contains(got, "GitHub 风格 Markdown") {
+		t.Fatalf("analysis prompt was not upgraded: %q", got)
+	}
+	if got := s.setting("ai_document_prompt"); got != defaultDocumentPrompt || !strings.Contains(got, "测试与发布验证") {
+		t.Fatalf("document prompt was not upgraded: %q", got)
+	}
+	if got := s.setting("ai_system_prompt"); got != defaultSystemPrompt {
+		t.Fatalf("system prompt was not upgraded: %q", got)
+	}
+	custom := "我的自定义工程分析 {{title}}"
+	if err := s.putSetting("ai_analysis_prompt", custom); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.upgradeDefaultPrompts(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.setting("ai_analysis_prompt"); got != custom {
+		t.Fatalf("custom prompt overwritten: %q", got)
+	}
+}
+
+func registerTestUser(t *testing.T, s *Server, name, email string) (User, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"name": name, "email": email, "password": "registered-password"})
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewReader(body))
+	res := httptest.NewRecorder()
+	s.register(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("register status = %d: %s", res.Code, res.Body.String())
+	}
+	var response struct {
+		Token string `json:"token"`
+		User  User   `json:"user"`
+	}
+	_ = json.Unmarshal(res.Body.Bytes(), &response)
+	return response.User, response.Token
+}
+
+func TestGuestRegistrationIsolationAndMultipleTeams(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	adminProject := createTestProject(t, s, admin, "管理员私有项目")
+	guest, token := registerTestUser(t, s, "新游客", "guest@example.com")
+	if guest.Role != "guest" {
+		t.Fatalf("registered role = %s", guest.Role)
+	}
+	state, err := s.projectsForUser(guest)
+	if err != nil || len(state) != 0 {
+		t.Fatalf("guest projects = %+v", state)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/projects/"+adminProject, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(res, req)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("guest project read status = %d", res.Code)
+	}
+	first := ensureTestTeam(t, s, guest)
+	guest, _ = s.userByID(guest.ID)
+	second := createAdditionalTestTeam(t, s, guest, "第二个团队")
+	if first == second {
+		t.Fatal("ensureTestTeam unexpectedly reused team")
+	}
+	teams, err := s.teamsForUser(guest)
+	if err != nil || len(teams) != 2 {
+		t.Fatalf("guest teams = %+v, err = %v", teams, err)
+	}
+	createBody, _ := json.Marshal(map[string]any{"teamId": first, "title": "游客自己的团队项目", "summary": "验证归属"})
+	createReq := httptest.NewRequest(http.MethodPost, "/api/projects", bytes.NewReader(createBody))
+	createReq.Header.Set("Authorization", "Bearer "+token)
+	createRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(createRes, createReq)
+	if createRes.Code != http.StatusCreated {
+		t.Fatalf("guest project create status = %d: %s", createRes.Code, createRes.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(createRes.Body.Bytes(), &created)
+	projectID := created.ID
+	firstProject, _ := s.projectByID(projectID)
+	if firstProject.TeamID != first {
+		t.Fatalf("project team = %s, want %s", firstProject.TeamID, first)
+	}
+	for _, team := range teams {
+		if team.Role != "owner" {
+			t.Fatalf("creator team role = %s", team.Role)
+		}
+	}
+}
+
+func TestTeamOwnerPermissionsAndWebhookIsolation(t *testing.T) {
+	s := testServer(t)
+	owner := addTestUser(t, s, "u-owner", "团队负责人", "owner@example.com", "member")
+	other := addTestUser(t, s, "u-other", "其他用户", "other@example.com", "member")
+	teamA := ensureTestTeam(t, s, owner)
+	teamB := createAdditionalTestTeam(t, s, owner, "团队 B")
+	addUserToTestTeam(t, s, teamA, other.ID, "member")
+	for _, test := range []struct {
+		path string
+		user User
+		want int
+	}{{"/api/teams/" + teamA, other, http.StatusForbidden}, {"/api/admin/users", owner, http.StatusForbidden}} {
+		req := httptest.NewRequest(http.MethodPatch, test.path, bytes.NewBufferString(`{"name":"越权修改"}`))
+		req.Header.Set("Authorization", "Bearer "+s.token(test.user.ID, test.user.Role))
+		res := httptest.NewRecorder()
+		if test.path == "/api/admin/users" {
+			s.withAdmin(s.listUsers)(res, req)
+		} else {
+			s.withAuth(s.teamRoute)(res, req)
+		}
+		if res.Code != test.want {
+			t.Fatalf("%s status = %d, want %d", test.path, res.Code, test.want)
+		}
+	}
+	projectA := createTestProject(t, s, owner, "团队 A 项目")
+	projectB := createTestProject(t, s, owner, "团队 B 项目")
+	first, _ := s.projectByID(projectA)
+	second, _ := s.projectByID(projectB)
+	first.TeamID, second.TeamID = teamA, teamB
+	_, _ = s.db.Exec("UPDATE projects SET team_id=? WHERE id=?", teamA, projectA)
+	_, _ = s.db.Exec("UPDATE projects SET team_id=? WHERE id=?", teamB, projectB)
+	_, _ = s.db.Exec("INSERT INTO comments(id,project_id,author,initials,body,created_at,is_ai) VALUES('c-owner-ai',?,'AI 助手','AI','内容','刚刚',1)", projectA)
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/api/projects/"+projectA+"/comments/c-owner-ai", nil)
+	deleteReq.Header.Set("Authorization", "Bearer "+s.token(owner.ID, owner.Role))
+	deleteRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(deleteRes, deleteReq)
+	if deleteRes.Code != http.StatusNoContent {
+		t.Fatalf("team owner delete AI status = %d: %s", deleteRes.Code, deleteRes.Body.String())
+	}
+	var requestsA, requestsB int
+	receiverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requestsA++; _, _ = w.Write([]byte(`{"errcode":0}`)) }))
+	defer receiverA.Close()
+	receiverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requestsB++; _, _ = w.Write([]byte(`{"errcode":0}`)) }))
+	defer receiverB.Close()
+	if err := s.putSettings(map[string]string{"team:" + teamA + ":url": receiverA.URL, "team:" + teamA + ":enabled": "1", "team:" + teamA + ":events": "new_idea", "team:" + teamB + ":url": receiverB.URL, "team:" + teamB + ":enabled": "1", "team:" + teamB + ":events": "new_idea"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sendProjectAnalysisWebhook(first, aiAnalysis{Score: 80, Label: "A", Comment: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	if requestsA != 1 || requestsB != 0 {
+		t.Fatalf("team A webhook counts = %d/%d", requestsA, requestsB)
+	}
+	if err := s.sendProjectAnalysisWebhook(second, aiAnalysis{Score: 81, Label: "B", Comment: "B"}); err != nil {
+		t.Fatal(err)
+	}
+	if requestsA != 1 || requestsB != 1 {
+		t.Fatalf("team B webhook counts = %d/%d", requestsA, requestsB)
+	}
+}
+
+func TestProjectCreationRequiresExplicitAIAT(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	var requests int
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": `{"score":80,"label":"完成","comment":"完成"}`}}}})
+	}))
+	defer receiver.Close()
+	configureTestAI(t, s, receiver.URL)
+	_ = s.putSetting("ai_auto_analyze", "1")
+	createTestProject(t, s, admin, "不触发 AI")
+	jobs, _ := s.aiJobs(10)
+	if len(jobs) != 0 || requests != 0 {
+		t.Fatalf("project without @AI triggered AI: jobs=%d requests=%d", len(jobs), requests)
+	}
+	createTestProject(t, s, admin, "明确调用 AI")
+	jobs, _ = s.aiJobs(10)
+	if len(jobs) != 0 {
+		t.Fatal("test factory must not include @AI by default")
+	}
+	teamID := ensureTestTeam(t, s, admin)
+	req := httptest.NewRequest(http.MethodPost, "/api/projects", bytes.NewBufferString(`{"teamId":"`+teamID+`","title":"明确调用","summary":"调用 AI","description":"请 @AI 分析工程可行性"}`))
+	req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	res := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("explicit AI create status = %d", res.Code)
+	}
+	var created struct {
+		JobID string `json:"jobId"`
+	}
+	_ = json.Unmarshal(res.Body.Bytes(), &created)
+	if created.JobID == "" {
+		t.Fatal("explicit @AI did not queue analysis")
+	}
+}
+
+func TestAdminDeleteUserProtections(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	owner := addTestUser(t, s, "u-owner", "负责人", "owner@example.com", "member")
+	ensureTestTeam(t, s, owner)
+	guest := addTestUser(t, s, "u-guest", "游客", "guest@example.com", "guest")
+	for _, test := range []struct {
+		id   string
+		want int
+	}{{admin.ID, http.StatusBadRequest}, {owner.ID, http.StatusBadRequest}, {guest.ID, http.StatusNoContent}} {
+		req := httptest.NewRequest(http.MethodDelete, "/api/admin/users/"+test.id, nil)
+		req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+		res := httptest.NewRecorder()
+		s.withAdmin(s.deleteUser)(res, req)
+		if res.Code != test.want {
+			t.Fatalf("delete %s status = %d, want %d: %s", test.id, res.Code, test.want, res.Body.String())
+		}
 	}
 }

@@ -11,7 +11,7 @@ const FEATURES = [
   {
     icon: "spark" as const,
     title: "AI 可行性分析",
-    description: "每个想法自动获得评分、风险判断和下一步建议。",
+    description: "手动运行或明确 @AI，获取工程判断、风险与验证步骤。",
   },
   {
     icon: "file" as const,
@@ -26,27 +26,42 @@ const FEATURES = [
 ];
 
 export default function LoginPage() {
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const login = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!email.trim() || !password.trim()) {
-      setError("请输入邮箱和密码");
+    if (
+      !email.trim() ||
+      !password.trim() ||
+      (mode === "register" && !name.trim())
+    ) {
+      setError("请完整填写账号信息");
+
+      return;
+    }
+    if (mode === "register" && password !== confirmation) {
+      setError("两次输入的密码不一致");
 
       return;
     }
     setLoading(true);
     setError("");
     try {
-      const session = await api.login(email, password);
+      const session =
+        mode === "login"
+          ? await api.login(email, password)
+          : await api.register(name, email, password);
 
       setSession(session);
       window.location.href = "/";
-    } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : "登录失败");
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "操作失败");
       setLoading(false);
     }
   };
@@ -84,10 +99,50 @@ export default function LoginPage() {
 
       <section className="login-card">
         <div className="login-head">
-          <h2>欢迎回来</h2>
-          <span>登录后继续管理你的项目想法。</span>
+          <h2>{mode === "login" ? "欢迎回来" : "创建你的账号"}</h2>
+          <span>
+            {mode === "login"
+              ? "登录后继续管理你的团队项目。"
+              : "注册后加入游客分组，可创建自己的团队。"}
+          </span>
         </div>
-        <form onSubmit={login}>
+        <div aria-label="登录或注册" className="login-mode-switch" role="group">
+          <button
+            aria-pressed={mode === "login"}
+            className={mode === "login" ? "active" : ""}
+            type="button"
+            onClick={() => {
+              setMode("login");
+              setError("");
+            }}
+          >
+            登录
+          </button>
+          <button
+            aria-pressed={mode === "register"}
+            className={mode === "register" ? "active" : ""}
+            type="button"
+            onClick={() => {
+              setMode("register");
+              setError("");
+            }}
+          >
+            注册
+          </button>
+        </div>
+        <form onSubmit={submit}>
+          {mode === "register" ? (
+            <label className="field">
+              <span>姓名</span>
+              <input
+                required
+                autoComplete="name"
+                maxLength={40}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+          ) : null}
           <label className="field">
             <span>邮箱</span>
             <input
@@ -100,12 +155,27 @@ export default function LoginPage() {
           <label className="field">
             <span>密码</span>
             <input
-              autoComplete="current-password"
+              autoComplete={
+                mode === "login" ? "current-password" : "new-password"
+              }
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
           </label>
+          {mode === "register" ? (
+            <label className="field">
+              <span>确认密码</span>
+              <input
+                required
+                autoComplete="new-password"
+                minLength={8}
+                type="password"
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+              />
+            </label>
+          ) : null}
           {error ? (
             <p className="field-error" role="alert">
               <Icon name="alert" size={14} />
@@ -117,14 +187,20 @@ export default function LoginPage() {
             disabled={loading}
             type="submit"
           >
-            {loading ? "正在登录…" : "进入工作区"}
+            {loading
+              ? "正在处理…"
+              : mode === "login"
+                ? "进入工作区"
+                : "注册并创建团队"}
             <Icon name="arrow" size={16} />
           </button>
         </form>
         <div className="login-help">
           <Icon name="shield" size={16} />
           <p>
-            使用管理员分配的账号登录。首个管理员由部署环境变量初始化，其他账号由管理员在成员管理中创建。
+            {mode === "login"
+              ? "首个管理员由部署环境变量初始化。团队负责人可添加已注册用户，管理员可全局分配。"
+              : "注册后默认属于游客分组，看不到现有团队内容；可创建一个或多个团队，也可等待管理员分配。"}
           </p>
         </div>
       </section>

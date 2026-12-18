@@ -47,12 +47,17 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "用户不存在")
 		return
 	}
-	projects, err := s.projects()
+	projects, err := s.projectsForUser(current)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	users, err := s.users()
+	users, err := s.usersVisibleTo(current)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	teams, err := s.teamsForUser(current)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -64,12 +69,12 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	config := s.aiConfig()
 	response := Bootstrap{
-		CurrentUser: current, Users: users, Projects: projects, Notifications: notifications,
+		CurrentUser: current, Users: users, Projects: projects, Teams: teams, Notifications: notifications,
 		Workspace: s.workspaceSettings(), AIEnabled: config.Enabled && validateAIConnection(config) == nil,
-		WebhookURL: s.setting("webhook_url"), WebhookEnabled: s.setting("webhook_enabled") == "1",
+		WebhookURL: s.setting("webhook_url"), WebhookAppURL: s.setting("webhook_app_url"), WebhookEnabled: s.setting("webhook_enabled") == "1",
 		WebhookEvents: splitCSV(s.setting("webhook_events")),
 	}
-	response.AIJobs, _ = s.aiJobs(30)
+	response.AIJobs, _ = s.aiJobsForUser(current, 30)
 	if current.Role == "admin" {
 		response.AI = publicAISettings(config)
 	}
@@ -87,6 +92,16 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := parts[2]
+	project, err := s.projectByID(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "项目不存在")
+		return
+	}
+	current, err := s.currentUser(r)
+	if err != nil || !s.canAccessProject(current, project) {
+		writeError(w, http.StatusNotFound, "项目不存在或你无权访问")
+		return
+	}
 	if len(parts) == 3 {
 		switch r.Method {
 		case http.MethodGet:
@@ -131,6 +146,7 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		TeamID      string   `json:"teamId"`
 		Title       string   `json:"title"`
 		Summary     string   `json:"summary"`
 		Description string   `json:"description"`
@@ -150,8 +166,16 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace := s.workspaceSettings()
-	if current.Role != "admin" && !workspace.AllowMemberProjectCreate {
-		writeError(w, http.StatusForbidden, "当前仅管理员可以创建项目")
+	if input.TeamID == "" {
+		writeError(w, http.StatusBadRequest, "请选择项目所属团队")
+		return
+	}
+	if _, err := s.teamByID(input.TeamID); err != nil || !s.canAccessTeam(current, input.TeamID) {
+		writeError(w, http.StatusForbidden, "你不是该团队成员，不能创建项目")
+		return
+	}
+	if current.Role != "admin" && !workspace.AllowMemberProjectCreate && !s.canManageTeam(current, input.TeamID) {
+		writeError(w, http.StatusForbidden, "当前仅团队负责人或管理员可以创建项目")
 		return
 	}
 	input.Title = strings.TrimSpace(input.Title)
@@ -164,7 +188,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "项目内容超出长度限制")
 		return
 	}
-	members, err := s.activeProjectMembers(input.Members, current.Name)
+	members, err := s.activeProjectMembers(input.Members, current.Name, input.TeamID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -172,12 +196,12 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	config := s.aiConfig()
 	aiStatus := "disabled"
 	aiLabel := "待分析"
-	if config.Enabled && config.AutoAnalyze && validateAIConnection(config) == nil {
+	if config.Enabled && config.AutoAnalyze && validateAIConnection(config) == nil && strings.Contains(strings.ToLower(input.Description), "@ai") {
 		aiStatus = "queued"
 		aiLabel = "AI 分析排队中"
 	}
 	id := fmt.Sprintf("p-%d", time.Now().UnixNano())
-	_, err = s.db.Exec("INSERT INTO projects(id,title,summary,description,status,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", id, input.Title, input.Summary, input.Description, "idea", strings.Join(input.Tags, ","), current.Name, current.ID, current.Initials, "刚刚", 0, aiLabel)
+	_, err = s.db.Exec("INSERT INTO projects(id,team_id,title,summary,description,status,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", id, input.TeamID, input.Title, input.Summary, input.Description, "idea", strings.Join(input.Tags, ","), current.Name, current.ID, current.Initials, "刚刚", 0, aiLabel)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -241,7 +265,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 		project.Tags = *input.Tags
 	}
 	if input.Members != nil {
-		project.Members, err = s.activeProjectMembers(*input.Members, project.Owner)
+		project.Members, err = s.activeProjectMembers(*input.Members, project.Owner, project.TeamID)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -276,7 +300,8 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 			label = "已完成"
 		}
 		s.addNotification("项目状态已更新", project.Title+" · "+label, "status", false, id)
-		_ = s.sendWebhook("status_change", "项目状态已更新", fmt.Sprintf("**%s**\n\n状态：%s", project.Title, label))
+		project.Status = *input.Status
+		_ = s.sendProjectStatusWebhook(project, label)
 	}
 	writeJSON(w, http.StatusOK, project)
 }
@@ -288,8 +313,8 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	current, err := s.currentUser(r)
-	if err != nil || (current.Role != "admin" && project.OwnerID != current.ID && (project.OwnerID != "" || project.Owner != current.Name)) {
-		writeError(w, http.StatusForbidden, "仅管理员和项目创建者可以删除项目")
+	if err != nil || !s.canManageProject(current, project) {
+		writeError(w, http.StatusForbidden, "仅管理员、项目创建者或团队负责人可以删除项目")
 		return
 	}
 	tx, err := s.db.Begin()
@@ -359,12 +384,14 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 }
 
 func (s *Server) deleteAIComment(w http.ResponseWriter, r *http.Request, projectID, commentID string) {
-	if currentClaims(r).Role != "admin" {
-		writeError(w, http.StatusForbidden, "仅管理员可以删除 AI 回复")
+	current, err := s.currentUser(r)
+	project, projectErr := s.projectByID(projectID)
+	if err != nil || projectErr != nil || (current.Role != "admin" && !s.canManageTeam(current, project.TeamID)) {
+		writeError(w, http.StatusForbidden, "仅管理员或本团队负责人可以删除 AI 回复")
 		return
 	}
 	var isAI bool
-	err := s.db.QueryRow("SELECT is_ai FROM comments WHERE id=? AND project_id=?", commentID, projectID).Scan(&isAI)
+	err = s.db.QueryRow("SELECT is_ai FROM comments WHERE id=? AND project_id=?", commentID, projectID).Scan(&isAI)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "评论不存在")
 		return
@@ -381,7 +408,7 @@ func (s *Server) deleteAIComment(w http.ResponseWriter, r *http.Request, project
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	current, _ := s.currentUser(r)
+	current, _ = s.currentUser(r)
 	_, _ = s.db.Exec("UPDATE projects SET updated_at='刚刚' WHERE id=?", projectID)
 	s.audit(current.Name, "comment.ai.delete", projectID, commentID)
 	w.WriteHeader(http.StatusNoContent)
@@ -466,16 +493,23 @@ func (s *Server) generateDocument(w http.ResponseWriter, r *http.Request, id str
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "jobId": jobID})
 }
 
-func (s *Server) activeProjectMembers(requested []string, owner string) ([]string, error) {
-	users, err := s.users()
+func (s *Server) activeProjectMembers(requested []string, owner, teamID string) ([]string, error) {
+	rows, err := s.db.Query("SELECT DISTINCT u.name FROM users u LEFT JOIN team_members tm ON tm.user_id=u.id AND tm.team_id=? WHERE u.active=1 AND (tm.user_id IS NOT NULL OR u.role='admin')", teamID)
 	if err != nil {
 		return nil, err
 	}
 	active := map[string]bool{}
-	for _, user := range users {
-		if user.Active {
-			active[user.Name] = true
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return nil, err
 		}
+		active[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	if !active[owner] {
 		return nil, fmt.Errorf("项目负责人账号不可用")
@@ -497,20 +531,8 @@ func (s *Server) activeProjectMembers(requested []string, owner string) ([]strin
 }
 
 func (s *Server) canEditProject(r *http.Request, project Project) bool {
-	claims := currentClaims(r)
-	if claims.Role == "admin" {
-		return true
-	}
 	current, err := s.currentUser(r)
-	if err != nil {
-		return false
-	}
-	for _, member := range project.Members {
-		if member == current.Name {
-			return true
-		}
-	}
-	return project.Owner == current.Name
+	return err == nil && s.canAccessProject(current, project)
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, _ *http.Request) {
@@ -544,7 +566,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "初始密码需为 8–72 字节")
 		return
 	}
-	if input.Role != "admin" && input.Role != "member" {
+	if input.Role != "admin" && input.Role != "member" && input.Role != "guest" {
 		writeError(w, http.StatusBadRequest, "无效的成员角色")
 		return
 	}
@@ -585,7 +607,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "不能禁用或降级当前登录的管理员账号")
 		return
 	}
-	if input.Role != nil && *input.Role != "admin" && *input.Role != "member" {
+	if input.Role != nil && *input.Role != "admin" && *input.Role != "member" && *input.Role != "guest" {
 		writeError(w, http.StatusBadRequest, "无效的成员角色")
 		return
 	}
@@ -619,6 +641,56 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 }
 
+func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r.URL.Path, "/api/admin/users/")
+	target, err := s.userByID(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "用户不存在")
+		return
+	}
+	current, _ := s.currentUser(r)
+	if current.ID == id {
+		writeError(w, http.StatusBadRequest, "不能删除当前登录账号")
+		return
+	}
+	if target.Role == "admin" {
+		var admins int
+		_ = s.db.QueryRow("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").Scan(&admins)
+		if admins <= 1 {
+			writeError(w, http.StatusBadRequest, "工作区必须保留至少一名管理员")
+			return
+		}
+	}
+	var ownedTeams int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM team_members WHERE user_id=? AND role='owner'", id).Scan(&ownedTeams)
+	if ownedTeams > 0 {
+		writeError(w, http.StatusBadRequest, "该用户仍是团队负责人，请先调整团队负责人")
+		return
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer tx.Rollback()
+	for _, query := range []string{"DELETE FROM notifications WHERE user_id=?", "DELETE FROM team_members WHERE user_id=?", "DELETE FROM project_members WHERE user_name=?", "DELETE FROM users WHERE id=?"} {
+		var value any = id
+		if query == "DELETE FROM project_members WHERE user_name=?" {
+			value = target.Name
+		}
+		if _, err := tx.Exec(query, value); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(current.Name, "user.delete", id, target.Email)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) listLogs(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 200 {
@@ -649,20 +721,33 @@ func (s *Server) markNotificationsRead(w http.ResponseWriter, r *http.Request) {
 func (s *Server) updateWebhook(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		URL     string   `json:"url"`
+		AppURL  string   `json:"appUrl"`
 		Enabled bool     `json:"enabled"`
 		Events  []string `json:"events"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	for key, value := range map[string]string{"webhook_url": input.URL, "webhook_enabled": boolString(input.Enabled), "webhook_events": strings.Join(input.Events, ",")} {
-		if err := s.putSetting(key, value); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	input.URL = strings.TrimSpace(input.URL)
+	input.AppURL = strings.TrimRight(strings.TrimSpace(input.AppURL), "/")
+	if input.Enabled && input.URL == "" {
+		writeError(w, http.StatusBadRequest, "启用推送前请填写 Webhook 地址")
+		return
+	}
+	if input.URL != "" && !validAbsoluteHTTPURL(input.URL) {
+		writeError(w, http.StatusBadRequest, "Webhook 地址必须是有效的 HTTP 或 HTTPS 地址")
+		return
+	}
+	if input.AppURL != "" && !validAbsoluteHTTPURL(input.AppURL) {
+		writeError(w, http.StatusBadRequest, "工作区访问地址必须是有效的 HTTP 或 HTTPS 地址")
+		return
+	}
+	if err := s.putSettings(map[string]string{"webhook_url": input.URL, "webhook_app_url": input.AppURL, "webhook_enabled": boolString(input.Enabled), "webhook_events": strings.Join(input.Events, ",")}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	current, _ := s.currentUser(r)
-	s.audit(current.Name, "webhook.update", "settings", "更新企业微信配置")
+	s.audit(current.Name, "webhook.update", "settings", "更新企业微信 Markdown 与项目链接配置")
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 }
 

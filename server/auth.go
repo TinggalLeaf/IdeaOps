@@ -7,7 +7,9 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -113,6 +115,44 @@ func currentClaims(r *http.Request) Claims {
 
 func (s *Server) currentUser(r *http.Request) (User, error) {
 	return s.userByID(currentClaims(r).Subject)
+}
+
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name     string `json:"name"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
+	address, emailErr := mail.ParseAddress(input.Email)
+	if input.Name == "" || len([]rune(input.Name)) > 40 || emailErr != nil || address.Address != input.Email {
+		writeError(w, http.StatusBadRequest, "请填写有效姓名和邮箱")
+		return
+	}
+	if len([]byte(input.Password)) < 8 || len([]byte(input.Password)) > 72 {
+		writeError(w, http.StatusBadRequest, "密码需为 8–72 字节")
+		return
+	}
+	hash, err := hashPassword(input.Password)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	user := User{
+		ID: fmt.Sprintf("u-%d", time.Now().UnixNano()), Name: input.Name, Email: input.Email,
+		Role: "guest", Initials: string([]rune(input.Name)[0]), Active: true,
+		LastSeen: time.Now().Format("2006-01-02 15:04"), PasswordHash: hash,
+	}
+	if _, err := s.db.Exec("INSERT INTO users(id,name,email,role,initials,active,last_seen,password_hash) VALUES(?,?,?,?,?,?,?,?)", user.ID, user.Name, user.Email, user.Role, user.Initials, user.Active, user.LastSeen, user.PasswordHash); err != nil {
+		writeError(w, http.StatusConflict, "邮箱已注册，请直接登录")
+		return
+	}
+	s.audit(user.Name, "auth.register", user.ID, "注册为游客，可自行创建团队")
+	writeJSON(w, http.StatusCreated, map[string]any{"token": s.token(user.ID, user.Role), "user": user})
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {

@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'member', initials TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
   last_seen TEXT NOT NULL, password_hash TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS teams (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  owner_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member',
+  joined_at TEXT NOT NULL, PRIMARY KEY(team_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL, description TEXT NOT NULL,
   status TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL, owner_initials TEXT NOT NULL,
@@ -60,6 +68,15 @@ CREATE INDEX IF NOT EXISTS idx_documents_project ON document_versions(project_id
 	if err := ensureColumn(s.db, "projects", "owner_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := ensureColumn(s.db, "projects", "team_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_projects_team ON projects(team_id)"); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id, team_id)"); err != nil {
+		return err
+	}
 	if err := ensureColumn(s.db, "document_versions", "source_comment_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
@@ -78,7 +95,13 @@ CREATE INDEX IF NOT EXISTS idx_documents_project ON document_versions(project_id
 	if err := s.ensureDefaultSettings(); err != nil {
 		return err
 	}
-	return s.ensureInitialAdmin()
+	if err := s.upgradeDefaultPrompts(); err != nil {
+		return err
+	}
+	if err := s.ensureInitialAdmin(); err != nil {
+		return err
+	}
+	return s.migrateProjectsToTeams()
 }
 
 func ensureColumn(db *sql.DB, table, column, definition string) error {
@@ -170,6 +193,7 @@ func (s *Server) ensureDefaultSettings() error {
 		"upload_max_mb":               envOr("UPLOAD_MAX_MB", "10"),
 		"session_hours":               envOr("IDEAOPS_SESSION_HOURS", "24"),
 		"webhook_url":                 "",
+		"webhook_app_url":             envOr("IDEAOPS_PUBLIC_URL", ""),
 		"webhook_enabled":             "1",
 		"webhook_events":              "new_idea,document_update,status_change",
 		"ai_enabled":                  boolString(aiEnabled),
@@ -182,12 +206,30 @@ func (s *Server) ensureDefaultSettings() error {
 		"ai_system_prompt":            defaultSystemPrompt,
 		"ai_analysis_prompt":          defaultAnalysisPrompt,
 		"ai_document_prompt":          defaultDocumentPrompt,
-		"ai_auto_analyze":             envOr("AI_AUTO_ANALYZE", "1"),
+		"ai_auto_analyze":             envOr("AI_AUTO_ANALYZE", "0"),
 		"ai_auto_document":            envOr("AI_AUTO_DOCUMENT", "0"),
 		"ai_comment_reply":            envOr("AI_COMMENT_REPLY", "1"),
 	}
 	for key, value := range values {
 		if _, err := s.db.Exec("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) upgradeDefaultPrompts() error {
+	upgrades := []struct {
+		key     string
+		legacy  string
+		current string
+	}{
+		{"ai_analysis_prompt", legacyAnalysisPrompt, defaultAnalysisPrompt},
+		{"ai_document_prompt", legacyDocumentPrompt, defaultDocumentPrompt},
+		{"ai_system_prompt", legacySystemPrompt, defaultSystemPrompt},
+	}
+	for _, upgrade := range upgrades {
+		if _, err := s.db.Exec("UPDATE settings SET value=? WHERE key=? AND value=?", upgrade.current, upgrade.key, upgrade.legacy); err != nil {
 			return err
 		}
 	}
@@ -206,8 +248,21 @@ func (s *Server) userByEmail(email string) (User, error) {
 	return user, err
 }
 
+const projectSelect = `SELECT p.id,p.team_id,COALESCE(t.name,''),p.title,p.summary,p.description,p.status,p.tags,p.owner,p.owner_id,p.owner_initials,p.updated_at,p.ai_score,p.ai_label FROM projects p LEFT JOIN teams t ON t.id=p.team_id`
+
 func (s *Server) projects() ([]Project, error) {
-	rows, err := s.db.Query("SELECT id,title,summary,description,status,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label FROM projects ORDER BY rowid DESC")
+	return s.projectsQuery(projectSelect + " ORDER BY p.rowid DESC")
+}
+
+func (s *Server) projectsForUser(user User) ([]Project, error) {
+	if user.Role == "admin" {
+		return s.projects()
+	}
+	return s.projectsQuery(projectSelect+" WHERE EXISTS(SELECT 1 FROM team_members tm JOIN teams t2 ON t2.id=tm.team_id WHERE tm.team_id=p.team_id AND tm.user_id=? AND t2.active=1) ORDER BY p.rowid DESC", user.ID)
+}
+
+func (s *Server) projectsQuery(query string, args ...any) ([]Project, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +270,7 @@ func (s *Server) projects() ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var tags string
-		if err := rows.Scan(&p.ID, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
+		if err := rows.Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -238,7 +293,7 @@ func (s *Server) projects() ([]Project, error) {
 func (s *Server) projectByID(id string) (Project, error) {
 	var p Project
 	var tags string
-	err := s.db.QueryRow("SELECT id,title,summary,description,status,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label FROM projects WHERE id=?", id).Scan(&p.ID, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
+	err := s.db.QueryRow(projectSelect+" WHERE p.id=?", id).Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
 	if err != nil {
 		return p, err
 	}
@@ -316,7 +371,27 @@ func (s *Server) users() ([]User, error) {
 		}
 		items = append(items, user)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for index := range items {
+		teamRows, err := s.db.Query("SELECT name FROM teams t JOIN team_members tm ON tm.team_id=t.id WHERE tm.user_id=? AND t.active=1 ORDER BY t.rowid", items[index].ID)
+		if err != nil {
+			return nil, err
+		}
+		items[index].TeamNames = []string{}
+		for teamRows.Next() {
+			var name string
+			if err := teamRows.Scan(&name); err != nil {
+				teamRows.Close()
+				return nil, err
+			}
+			items[index].TeamNames = append(items[index].TeamNames, name)
+		}
+		teamRows.Close()
+	}
+	return items, nil
 }
 
 func (s *Server) notifications(userID string) ([]Notification, error) {
@@ -354,7 +429,18 @@ func (s *Server) logs(limit int) ([]AuditLog, error) {
 }
 
 func (s *Server) aiJobs(limit int) ([]AIJob, error) {
-	rows, err := s.db.Query("SELECT j.id,j.project_id,p.title,j.kind,j.status,j.error,j.created_at,j.completed_at FROM ai_jobs j LEFT JOIN projects p ON p.id=j.project_id ORDER BY j.rowid DESC LIMIT ?", limit)
+	return s.aiJobsQuery("SELECT j.id,j.project_id,p.title,j.kind,j.status,j.error,j.created_at,j.completed_at FROM ai_jobs j LEFT JOIN projects p ON p.id=j.project_id ORDER BY j.rowid DESC LIMIT ?", limit)
+}
+
+func (s *Server) aiJobsForUser(user User, limit int) ([]AIJob, error) {
+	if user.Role == "admin" {
+		return s.aiJobs(limit)
+	}
+	return s.aiJobsQuery("SELECT j.id,j.project_id,p.title,j.kind,j.status,j.error,j.created_at,j.completed_at FROM ai_jobs j JOIN projects p ON p.id=j.project_id WHERE EXISTS(SELECT 1 FROM team_members tm WHERE tm.team_id=p.team_id AND tm.user_id=?) ORDER BY j.rowid DESC LIMIT ?", user.ID, limit)
+}
+
+func (s *Server) aiJobsQuery(query string, args ...any) ([]AIJob, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

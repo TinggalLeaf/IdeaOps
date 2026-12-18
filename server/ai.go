@@ -160,7 +160,7 @@ func (s *Server) runAnalysisJob(jobID, projectID, eventType string) {
 				s.addNotification("AI 分析已完成", fmt.Sprintf("%s · 评分 %d", project.Title, analysis.Score), "comment", false, projectID)
 				s.audit("AI 助手", "project.analyze", projectID, analysis.Label)
 				if eventType == "new_idea" {
-					_ = s.sendWebhook("new_idea", "新想法已完成 AI 分析", fmt.Sprintf("**%s**\n\n摘要：%s\n\n评分：**%d/100**\n\n%s", project.Title, project.Summary, analysis.Score, analysis.Comment))
+					_ = s.sendProjectAnalysisWebhook(project, analysis)
 				}
 			}
 		}
@@ -233,7 +233,7 @@ func (s *Server) generateDocumentForProject(projectID string, force bool) (Docum
 	_, _ = s.db.Exec("UPDATE projects SET updated_at=? WHERE id=?", "刚刚", projectID)
 	s.addNotification("项目文档已更新", fmt.Sprintf("%s · %s", project.Title, version.Label), "document", false, projectID)
 	s.audit("AI 助手", "document.generate", projectID, version.Label+" · "+version.ChangeSummary)
-	_ = s.sendWebhook("document_update", "项目文档已更新", fmt.Sprintf("**%s**\n\n新版本：%s\n\n%s", project.Title, version.Label, version.ChangeSummary))
+	_ = s.sendProjectDocumentWebhook(project, version)
 	return version, true, nil
 }
 

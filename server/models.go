@@ -67,14 +67,15 @@ type AIJob struct {
 }
 
 type User struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Email        string `json:"email"`
-	Role         string `json:"role"`
-	Initials     string `json:"initials"`
-	Active       bool   `json:"active"`
-	LastSeen     string `json:"lastSeen"`
-	PasswordHash string `json:"-"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Email        string   `json:"email"`
+	Role         string   `json:"role"`
+	Initials     string   `json:"initials"`
+	Active       bool     `json:"active"`
+	LastSeen     string   `json:"lastSeen"`
+	TeamNames    []string `json:"teamNames,omitempty"`
+	PasswordHash string   `json:"-"`
 }
 
 type Comment struct {
@@ -95,8 +96,38 @@ type DocumentVersion struct {
 	ChangeSummary string `json:"changeSummary"`
 }
 
+type Team struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Description    string   `json:"description"`
+	OwnerID        string   `json:"ownerId"`
+	OwnerName      string   `json:"ownerName"`
+	Role           string   `json:"role"`
+	MemberCount    int      `json:"memberCount"`
+	ProjectCount   int      `json:"projectCount"`
+	CreatedAt      string   `json:"createdAt"`
+	WebhookURL     string   `json:"webhookUrl"`
+	WebhookAppURL  string   `json:"webhookAppUrl"`
+	WebhookEnabled bool     `json:"webhookEnabled"`
+	WebhookEvents  []string `json:"webhookEvents"`
+}
+
+type TeamMember struct {
+	User
+	TeamRole string `json:"teamRole"`
+	JoinedAt string `json:"joinedAt"`
+}
+
+type TeamDetail struct {
+	Team
+	Members  []TeamMember `json:"members"`
+	Projects []Project    `json:"projects"`
+}
+
 type Project struct {
 	ID               string            `json:"id"`
+	TeamID           string            `json:"teamId"`
+	TeamName         string            `json:"teamName"`
 	Title            string            `json:"title"`
 	Summary          string            `json:"summary"`
 	Description      string            `json:"description"`
@@ -136,22 +167,59 @@ type Bootstrap struct {
 	CurrentUser    User              `json:"currentUser"`
 	Users          []User            `json:"users"`
 	Projects       []Project         `json:"projects"`
+	Teams          []Team            `json:"teams"`
 	Notifications  []Notification    `json:"notifications"`
 	Workspace      WorkspaceSettings `json:"workspace"`
 	AIEnabled      bool              `json:"aiEnabled"`
 	AI             AISettings        `json:"ai"`
 	AIJobs         []AIJob           `json:"aiJobs"`
 	WebhookURL     string            `json:"webhookUrl"`
+	WebhookAppURL  string            `json:"webhookAppUrl"`
 	WebhookEnabled bool              `json:"webhookEnabled"`
 	WebhookEvents  []string          `json:"webhookEvents"`
 }
 
-const defaultAnalysisPrompt = `你是项目孵化助手。请基于提供的信息分析想法，不要编造事实，返回严格 JSON：{"score":0-100整数,"label":"简短结论","comment":"技术可行性、主要风险和下一步建议，180字以内"}。
-标题：{{title}}
-描述：{{description}}
-当前标签：{{tags}}`
+const defaultAnalysisPrompt = `你是兼具产品、架构和研发经验的资深项目评审工程师。仅依据输入评估工程交付价值与落地成本，不编造用户、数据、技术条件或已有成果。
 
-const defaultDocumentPrompt = `你是项目文档助手。根据旧文档和最新讨论增量重写项目文档，返回严格 JSON：{"content":"完整 Markdown","summary":"本次变化摘要"}。保留有效旧内容，补充已确认的决策、计划、风险和待办，不要编造事实。
+评分综合考虑：问题是否真实明确、核心流程能否闭环、技术复杂度、验证成本、数据与依赖风险、团队可执行性。分数必须有所依据，避免统一给高分。
+
+返回严格 JSON：{"score":0-100整数,"label":"不超过10字的结论","comment":"GitHub 风格 Markdown 文本"}。
+comment 使用 200–500 字，结构如下，不使用外层代码围栏：
+**工程判断**
+说明核心价值、建议的最小验证范围与主要技术路径。
+
+**关键风险**
+- 列出最重要的 2–3 项工程、数据或需求风险；信息不足时明确写出待确认项。
+
+**下一步验证**
+1. 给出 2–4 个可执行、可验收的动作，优先访谈、原型、技术验证或 MVP 指标。
+
+项目标题：{{title}}
+项目描述：{{description}}
+现有标签：{{tags}}`
+
+const defaultDocumentPrompt = `你是负责方案落地的资深技术文档工程师。把项目描述、旧文档与讨论整理为可执行、可评审、可持续维护的 GitHub 风格 Markdown 工程文档。
+
+返回严格 JSON：{"content":"完整 Markdown 文档","summary":"一句话说明本次有依据的变化"}。
+文档按项目实际内容选择并组织以下结构，不写空泛套话：
+# 项目名称
+## 背景与问题
+## 目标与验收指标
+## 用户场景与核心流程
+## 范围与非目标
+## 技术方案与关键依赖
+## 数据、接口或模块设计（有依据时）
+## 里程碑与任务拆解
+## 测试与发布验证
+## 风险、待确认问题与待办
+## 决策记录
+
+要求：
+- 保留旧文档仍有效的内容，吸收讨论中的明确决策和约束。
+- 区分事实、建议与待确认项；不得编造指标、进度、人员或技术细节。
+- 任务使用 Markdown 复选框，风险与依赖使用列表，代码和接口使用合适的围栏或表格。
+- 没有新增有效信息时保持原文结构，仅做必要整理。
+
 项目：{{title}}
 项目描述：{{description}}
 旧文档：
@@ -159,7 +227,21 @@ const defaultDocumentPrompt = `你是项目文档助手。根据旧文档和最�
 最新讨论：
 {{discussion}}`
 
-const defaultSystemPrompt = "你是 IdeaOps 工作区中的严谨项目协作助手。只返回用户要求的结构化结果。"
+const defaultSystemPrompt = "你是 IdeaOps 工作区中的资深产品与工程协作者。输出严谨、具体、可验证，不编造事实。只返回用户要求的 JSON；comment 和 content 字段使用 GitHub 风格 Markdown，并正确转义 JSON 换行与字符串。"
+
+const legacyAnalysisPrompt = `你是项目孵化助手。请分析以下想法，返回严格 JSON：{"score":0-100整数,"label":"简短结论","comment":"包含技术可行性、风险和开源项目的建议，120字以内"}。
+标题：{{title}}
+描述：{{description}}
+当前标签：{{tags}}`
+
+const legacyDocumentPrompt = `你是项目文档助手。根据旧文档和最新讨论增量重写项目文档，返回严格 JSON：{"content":"完整 Markdown","summary":"本次变化摘要"}。保留有效旧内容，补充决策、计划、风险和待办，不要编造事实。
+项目：{{title}}
+旧文档：
+{{oldDocument}}
+最新讨论：
+{{discussion}}`
+
+const legacySystemPrompt = "你是 IdeaOps 工作区中的严谨项目协作助手。只返回用户要求的结构化结果。"
 
 type Claims struct {
 	Subject string

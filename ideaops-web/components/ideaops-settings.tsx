@@ -87,7 +87,12 @@ export function Integrations({
   onToast,
 }: {
   state: AppState;
-  onSave: (url: string, enabled: boolean, events: string[]) => Promise<void>;
+  onSave: (
+    url: string,
+    enabled: boolean,
+    events: string[],
+    appUrl: string,
+  ) => Promise<void>;
   onTest: () => Promise<void>;
   onSaveAI: (input: AISettingsInput) => Promise<AISettings>;
   onTestAI: (
@@ -106,6 +111,7 @@ export function Integrations({
   const [models, setModels] = React.useState<string[]>([]);
   const [workspace, setWorkspace] = React.useState(state.workspace);
   const [url, setUrl] = React.useState(state.webhookUrl);
+  const [appUrl, setAppUrl] = React.useState(state.webhookAppUrl);
   const [enabled, setEnabled] = React.useState(state.webhookEnabled);
   const [events, setEvents] = React.useState(state.webhookEvents);
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -470,7 +476,8 @@ export function Integrations({
                   />
                   <small>
                     支持 {"{{title}}"}、{"{{description}}"}、{"{{tags}}"}
-                    。需要求模型返回 score、label、comment。
+                    。需要求模型返回 score、label、comment；comment 使用 GitHub
+                    风格 Markdown。
                   </small>
                 </div>
                 <div className="field">
@@ -485,7 +492,8 @@ export function Integrations({
                   />
                   <small>
                     支持 {"{{title}}"}、{"{{description}}"}、{"{{oldDocument}}"}
-                    、{"{{discussion}}"}。
+                    、{"{{discussion}}"}。content 使用工程化 Markdown
+                    结构，summary 为简短摘要。
                   </small>
                 </div>
                 <div className="form-actions">
@@ -645,6 +653,29 @@ export function Integrations({
                   onChange={(event) => setUrl(event.target.value)}
                 />
               </div>
+              <div className="field">
+                <label htmlFor="webhook-app-url">工作区访问地址（可选）</label>
+                <input
+                  id="webhook-app-url"
+                  inputMode="url"
+                  placeholder="https://ideaops.example.com"
+                  value={appUrl}
+                  onChange={(event) => setAppUrl(event.target.value)}
+                />
+                <small>
+                  填写后，AI 分析、文档和状态卡片会带“查看项目详情”链接。
+                </small>
+              </div>
+              <div className="webhook-format-note">
+                <Icon name="file" size={17} />
+                <div>
+                  <strong>企业微信 Markdown 卡片</strong>
+                  <p>
+                    使用标题、加粗、引用、字体颜色、行内代码和项目链接。AI
+                    评分会根据分数显示不同颜色。
+                  </p>
+                </div>
+              </div>
               <fieldset className="event-options">
                 <legend>推送事件</legend>
                 {eventOptions.map((event) => (
@@ -685,7 +716,9 @@ export function Integrations({
                   disabled={busy !== null}
                   type="button"
                   onClick={() =>
-                    runSafe("webhook", () => onSave(url, enabled, events))
+                    runSafe("webhook", () =>
+                      onSave(url, enabled, events, appUrl),
+                    )
                   }
                 >
                   <Icon name="check" size={15} />
@@ -962,6 +995,7 @@ export function Members({
               onChange={(event) => setNewRole(event.target.value as UserRole)}
             >
               <option value="member">普通成员</option>
+                        <option value="guest">游客</option>
               <option value="admin">管理员</option>
             </select>
           </div>
@@ -1043,6 +1077,7 @@ export function Members({
                       }
                     >
                       <option value="member">普通成员</option>
+                        <option value="guest">游客</option>
                       <option value="admin">管理员</option>
                     </select>
                   </td>

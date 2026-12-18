@@ -8,7 +8,14 @@ import { useTheme } from "next-themes";
 import { Avatar, BrandMark, Icon, type IconName } from "./ideaops-ui";
 
 export type View =
-  "overview" | "board" | "documents" | "members" | "logs" | "integrations";
+  | "overview"
+  | "board"
+  | "teams"
+  | "admin"
+  | "documents"
+  | "members"
+  | "logs"
+  | "integrations";
 
 export const NAV_ITEMS: {
   id: View;
@@ -18,10 +25,9 @@ export const NAV_ITEMS: {
 }[] = [
   { id: "overview", label: "总览大屏", icon: "grid" },
   { id: "board", label: "项目看板", icon: "board" },
+  { id: "teams", label: "团队空间", icon: "users" },
   { id: "documents", label: "文档中心", icon: "file" },
-  { id: "members", label: "成员管理", icon: "users", admin: true },
-  { id: "logs", label: "系统日志", icon: "history", admin: true },
-  { id: "integrations", label: "系统设置", icon: "settings", admin: true },
+  { id: "admin", label: "管理中心", icon: "shield", admin: true },
 ];
 
 const NOTIFICATION_ICON: Record<string, IconName> = {
@@ -363,7 +369,13 @@ export function AppShell({
                   <div>
                     <strong>{user.name}</strong>
                     <span>{user.email}</span>
-                    <em>{isAdmin ? "管理员" : "普通成员"}</em>
+                    <em>
+                      {isAdmin
+                        ? "管理员"
+                        : user.role === "guest"
+                          ? "游客"
+                          : "注册用户"}
+                    </em>
                   </div>
                 </div>
                 <button

@@ -15,6 +15,7 @@ import {
   Score,
   StageBadge,
 } from "./ideaops-ui";
+import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
 
 import { APIError, api } from "@/lib/api";
@@ -204,11 +205,13 @@ export function ProjectPage() {
 
   const current = workspace.currentUser;
   const isAdmin = current.role === "admin";
-  const canEdit =
-    isAdmin ||
-    project.ownerId === current.id ||
-    project.members.includes(current.name);
-  const canDelete = isAdmin || project.ownerId === current.id;
+  const teamRole = workspace.teams.find(
+    (team) => team.id === project.teamId,
+  )?.role;
+  const isTeamOwner = teamRole === "owner";
+  const canEdit = isAdmin || Boolean(teamRole);
+  const canDelete = isAdmin || isTeamOwner || project.ownerId === current.id;
+  const canModerateAI = isAdmin || isTeamOwner;
 
   return (
     <div className="issue-page">
@@ -355,7 +358,7 @@ export function ProjectPage() {
                         </span>
                       ) : null}
                       <time>{item.createdAt}</time>
-                      {isAdmin && item.isAI ? (
+                      {canModerateAI && item.isAI ? (
                         <button
                           aria-label={`删除 ${item.author} 的 AI 回复`}
                           className="icon-btn danger-action"
@@ -368,7 +371,7 @@ export function ProjectPage() {
                       ) : null}
                     </header>
                     <div className="issue-post-body">
-                      <p>{item.body}</p>
+                      <MarkdownView content={item.body} />
                     </div>
                     {confirmComment === item.id ? (
                       <div className="comment-delete-confirm" role="alert">
@@ -410,12 +413,13 @@ export function ProjectPage() {
               <Avatar initials={current.initials} name={current.name} />
               <div>
                 <label htmlFor="issue-comment">添加评论</label>
-                <textarea
+                <MarkdownComposer
                   id="issue-comment"
-                  placeholder="记录决策、提出问题，或输入 @AI 请求分析…"
-                  rows={5}
+                  label="添加评论"
+                  placeholder="记录决策、提出问题，支持 Markdown；输入 @AI 请求分析…"
+                  rows={6}
                   value={comment}
-                  onChange={(event) => setComment(event.target.value)}
+                  onChange={setComment}
                 />
                 <div className="issue-comment-actions">
                   <small>普通评论不会触发 AI，包含 @AI 时才会请求回复。</small>

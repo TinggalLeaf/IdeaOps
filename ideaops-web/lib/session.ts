@@ -1,14 +1,8 @@
+import type { User } from "@/components/ideaops-types";
+
 export type Session = {
   token: string;
-  user: {
-    id: string;
-    name: string;
-    email: string;
-    role: "admin" | "member";
-    initials: string;
-    active: boolean;
-    lastSeen: string;
-  };
+  user: User;
 };
 
 export const SESSION_KEY = "ideaops-session";
@@ -16,12 +10,15 @@ export const SESSION_KEY = "ideaops-session";
 export function getSession(): Session | null {
   if (typeof window === "undefined") return null;
   const raw = window.localStorage.getItem(SESSION_KEY);
+
   if (!raw) return null;
   try {
     const session = JSON.parse(raw) as Session;
+
     return session.token && session.user ? session : null;
   } catch {
     window.localStorage.removeItem(SESSION_KEY);
+
     return null;
   }
 }

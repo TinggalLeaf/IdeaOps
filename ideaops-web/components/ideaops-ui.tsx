@@ -156,6 +156,18 @@ const paths = {
       <path d="m21 16-5-5L6 20" />
     </>
   ),
+  eye: (
+    <>
+      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </>
+  ),
+  columns: (
+    <>
+      <rect height="16" rx="2" width="20" x="2" y="4" />
+      <path d="M12 4v16" />
+    </>
+  ),
   edit: (
     <>
       <path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z" />

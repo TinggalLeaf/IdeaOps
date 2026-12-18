@@ -7,6 +7,7 @@ import * as React from "react";
 import { Meter } from "./ideaops-charts";
 import { STATUS_META, STATUS_ORDER } from "./ideaops-data";
 import { Avatar, Icon, Score } from "./ideaops-ui";
+import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
 
 import { projectCode } from "@/lib/format";
@@ -41,6 +42,7 @@ function ProjectEditForm({
   onCancel: () => void;
 }) {
   const [busy, setBusy] = React.useState(false);
+  const [description, setDescription] = React.useState(project.description);
 
   return (
     <form
@@ -89,12 +91,14 @@ function ProjectEditForm({
         </div>
         <div className="field span-2">
           <label htmlFor="edit-project-description">详细描述</label>
-          <textarea
-            required
-            defaultValue={project.description}
+          <MarkdownComposer
             id="edit-project-description"
+            label="详细描述"
             name="description"
-            rows={7}
+            placeholder="使用 Markdown 描述背景、目标、流程和技术约束…"
+            rows={9}
+            value={description}
+            onChange={setDescription}
           />
         </div>
         <div className="field span-2">
@@ -156,7 +160,7 @@ function ProjectEditForm({
  * 原生 <dialog>：showModal() 提供焦点锁定、Esc 关闭和背景 inert，
  * 关闭后焦点由浏览器归还给触发元素。
  */
-function Modal({
+export function Modal({
   className,
   onClose,
   children,
@@ -522,11 +526,13 @@ export function ProjectDrawer({
                   <span className="ai-label">{project.aiLabel}</span>
                 </div>
               </div>
-              <p className="ai-recommendation">
-                {aiComment
-                  ? aiComment.body
-                  : recommendationFor(project.aiScore)}
-              </p>
+              <div className="ai-recommendation">
+                {aiComment ? (
+                  <MarkdownView content={aiComment.body} />
+                ) : (
+                  <p>{recommendationFor(project.aiScore)}</p>
+                )}
+              </div>
               {aiComment ? (
                 <small className="ai-time">
                   AI 分析于 {aiComment.createdAt}
@@ -568,7 +574,7 @@ export function ProjectDrawer({
                         回复
                       </button>
                     </div>
-                    <p>{item.body}</p>
+                    <MarkdownView content={item.body} />
                   </div>
                 </li>
               ))}
@@ -604,16 +610,16 @@ export function ProjectDrawer({
                     </button>
                   </span>
                 ) : null}
-                <textarea
-                  aria-label="发表评论"
+                <MarkdownComposer
+                  label="发表评论"
                   placeholder={
                     replyTo
-                      ? `回复 ${replyTo}…`
-                      : "写下你的想法，使用 @ 提及成员…"
+                      ? `回复 ${replyTo}，支持 Markdown…`
+                      : "写下你的想法，支持 Markdown；使用 @AI 请求回复…"
                   }
-                  rows={2}
+                  rows={4}
                   value={comment}
-                  onChange={(event) => setComment(event.target.value)}
+                  onChange={setComment}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault();
@@ -682,11 +688,12 @@ export function ProjectDrawer({
 
             {latest && editingDoc ? (
               <div className="markdown-editor">
-                <textarea
-                  aria-label="Markdown 文档编辑器"
-                  rows={14}
+                <MarkdownComposer
+                  label="Markdown 文档编辑器"
+                  placeholder="使用 Markdown 编写工程文档…"
+                  rows={16}
                   value={draftDoc}
-                  onChange={(event) => setDraftDoc(event.target.value)}
+                  onChange={setDraftDoc}
                 />
                 <input
                   ref={fileInput}
@@ -1045,6 +1052,7 @@ export function CreateModal({
   users: User[];
 }) {
   const [submitting, setSubmitting] = React.useState(false);
+  const [description, setDescription] = React.useState("");
   const titleRef = React.useRef<HTMLInputElement>(null);
 
   // 弹窗打开后把焦点放到第一个输入框（不用 autoFocus，避免页面加载时抢焦点）。
@@ -1100,15 +1108,18 @@ export function CreateModal({
             rows={3}
           />
         </label>
-        <label className="field">
+        <div className="field">
           <span>详细描述（可选）</span>
-          <textarea
+          <MarkdownComposer
+            label="详细描述"
             name="description"
-            placeholder="补充目标用户、使用场景、技术设想或已知限制…"
-            rows={5}
+            placeholder="使用 Markdown 补充目标用户、核心流程、技术设想或限制…"
+            rows={6}
+            value={description}
+            onChange={setDescription}
           />
           <small>内容越完整，AI 分析越有依据；留空时使用一句话描述。</small>
-        </label>
+        </div>
         <label className="field">
           <span>标签（可选）</span>
           <input name="tags" placeholder="用逗号分隔，例如：AI, 后端" />

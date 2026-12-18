@@ -6,12 +6,17 @@
 
 - 工作台总览：项目统计、阶段分布、健康度、标签和团队动态。
 - 独立项目看板 `/board`：五阶段拖拽、标签筛选、项目创建与详情。
+- 多团队隔离：同一用户可创建或加入多个团队；团队负责人管理本团队，管理员管理全局。
+- 注册与游客：用户可自行注册，默认看不到任何团队内容；创建团队或经管理员分配后获得协作权限。
+- 博客式项目创建：`/projects/new` 提供大标题、简单陈述和分栏 Markdown 编辑器；AI 仅在手动操作或明确 `@AI` 时运行。
+- 独立管理中心 `/admin`：左右分栏、系统图表、团队详情、用户全生命周期、团队分配、全局审计和系统设置。
 - 项目协作：资料编辑、成员分配、评论回复、`@AI` 分析、Markdown 文档与版本 Diff。
+- Markdown 工作流：项目说明、用户评论、AI 回复和文档均支持 GFM 渲染；编辑器支持编辑、预览和左右分栏，手机自动切换为上下布局。
 - 独立项目页：`/project?id=...` 提供 GitHub Issue 式正文、讨论时间线和项目侧栏，管理员可删除 AI 回复。
 - 项目权限：项目成员可编辑，仅管理员和创建者可删除；删除会清理关联讨论、文档和 AI 任务。
 - OpenAI 兼容 AI：自定义 API 地址、密钥、模型、Temperature、Token、超时和 Prompt，支持未保存配置测试。
 - AI 工作流：可选的新项目自动分析、定时增量文档、`@AI` 回复；异步任务记录真实状态和错误，不生成回退评分。
-- 成员管理：首个管理员由环境变量创建，其他账号由管理员创建，支持角色、禁用和密码重置。
+- 用户与团队管理：首个管理员由环境变量创建；支持注册、管理员创建/编辑/删除用户、分配团队、角色、禁用和密码重置。
 - 工作区设置：名称、描述、成员创建权限、上传大小和文档任务间隔均可在页面配置。
 - 界面体验：明暗主题跟随系统并记忆选择，支持移动端导航和应用内删除确认。
 - 企业微信 Webhook：事件开关、测试推送、去重和重试。
@@ -78,6 +83,12 @@ go run ./server
 
 环境变量 `AI_API_URL`、`AI_API_KEY`、`AI_MODEL` 等仅作为新数据库的初始值。页面保存后的设置保存在 SQLite 中并立即生效。
 
+## 企业微信 Markdown 卡片
+
+在“系统设置 → 消息集成”中配置工作区默认机器人；团队负责人可在“团队空间 → 团队设置”覆盖当前团队的 Webhook、访问地址、启用状态和事件。所有推送只包含事件所属团队的信息，并使用独立去重键。AI 分析、文档更新和状态变更分别使用专用 Markdown 模板，包含标题、加粗、引用、字体颜色、行内代码和项目详情链接。AI 评分会按分数使用不同颜色，长消息会安全截断。
+
+`IDEAOPS_PUBLIC_URL` 可设置新数据库的初始工作区地址，例如 `https://ideaops.example.com`。未配置地址时仍发送完整卡片，只是不添加项目链接。测试消息同样使用 Markdown，并检查企业微信返回的 `errcode`。
+
 ## 主要环境变量
 
 - `PORT`、`WEB_DEV_PORT`、`APP_PORT`：API、前端开发和 Docker 对外端口。
@@ -87,6 +98,7 @@ go run ./server
 - `IDEAOPS_WORKSPACE_NAME`、`IDEAOPS_WORKSPACE_DESCRIPTION`：新数据库的工作区品牌。
 - `ALLOW_MEMBER_PROJECT_CREATE`、`UPLOAD_MAX_MB`、`DOC_JOB_INTERVAL`：新数据库的初始功能限制。
 - `IDEAOPS_SESSION_HOURS`：新数据库的登录有效期，默认 24 小时，可在工作区设置中调整为 1–720 小时。
+- `IDEAOPS_PUBLIC_URL`：新数据库的工作区公网地址，用于企业微信卡片中的项目链接。
 - `AI_*`：新数据库的初始模型服务与自动化设置。
 - `API_PROXY_URL`：仅前端开发代理使用。
 - `GOPROXY`：Docker 构建的 Go 模块代理。
@@ -110,6 +122,7 @@ cd ideaops-web && pnpm build:static
 ## API 入口
 
 - `POST /api/auth/login`
+- `POST /api/auth/register`
 - `POST /api/auth/password`
 - `GET /api/bootstrap`
 - `POST /api/projects`
@@ -119,8 +132,12 @@ cd ideaops-web && pnpm build:static
 - `POST /api/projects/{id}/analyze`
 - `POST /api/projects/{id}/documents`
 - `POST /api/projects/{id}/documents/generate`
+- `GET|POST /api/teams`
+- `GET|PATCH|DELETE /api/teams/{id}`
+- `POST|DELETE /api/teams/{id}/members`
+- `POST /api/teams/{id}/webhook/test`
 - `GET|POST /api/admin/users`
-- `PATCH /api/admin/users/{id}`
+- `PATCH|DELETE /api/admin/users/{id}`
 - `PUT /api/settings/workspace`
 - `PUT /api/settings/ai`
 - `POST /api/settings/ai/test`

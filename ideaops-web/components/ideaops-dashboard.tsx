@@ -20,11 +20,11 @@ import { Overview } from "./ideaops-overview";
 import {
   ChangePasswordModal,
   ConfirmProjectDelete,
-  CreateModal,
   ProjectDrawer,
 } from "./ideaops-project-detail";
 import { AuditLogs, Integrations, Members } from "./ideaops-settings";
 import { AppShell, type View } from "./ideaops-shell";
+import { TeamCenter } from "./ideaops-teams";
 import {
   BrandMark,
   Icon,
@@ -58,7 +58,6 @@ export function IdeaOpsDashboard({
   const [deleting, setDeleting] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [tagFilter, setTagFilter] = React.useState(ALL_TAGS);
-  const [isCreateOpen, setCreateOpen] = React.useState(false);
   const [isPasswordOpen, setPasswordOpen] = React.useState(false);
   const [aiLoading, setAiLoading] = React.useState<string | null>(null);
   const [toast, setToast] = React.useState<ToastState | null>(null);
@@ -130,7 +129,12 @@ export function IdeaOpsDashboard({
 
   const isAdmin = state?.currentUser.role === "admin";
   const canCreateProject = Boolean(
-    state && (isAdmin || state.workspace.allowMemberProjectCreate),
+    state &&
+    state.teams.length > 0 &&
+    state.currentUser.role !== "guest" &&
+    (isAdmin ||
+      state.workspace.allowMemberProjectCreate ||
+      state.teams.some((team) => team.role === "owner")),
   );
 
   React.useEffect(() => {
@@ -139,6 +143,7 @@ export function IdeaOpsDashboard({
     const valid: View[] = [
       "overview",
       "documents",
+      "teams",
       "members",
       "logs",
       "integrations",
@@ -172,7 +177,7 @@ export function IdeaOpsDashboard({
     const dialogs = document.querySelectorAll("dialog[open]");
 
     setToastHost(dialogs.item(dialogs.length - 1) ?? document.body);
-  }, [toast, selectedId, isCreateOpen, deleteTarget, isPasswordOpen]);
+  }, [toast, selectedId, deleteTarget, isPasswordOpen]);
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -230,16 +235,16 @@ export function IdeaOpsDashboard({
   const canEditProject = (project: Project) =>
     Boolean(
       state &&
-      (isAdmin ||
-        project.owner === state.currentUser.name ||
-        project.members.includes(state.currentUser.name)),
+      (isAdmin || state.teams.some((team) => team.id === project.teamId)),
     );
   const canDeleteProject = (project: Project) =>
     Boolean(
       state &&
       (isAdmin ||
         project.ownerId === state.currentUser.id ||
-        (!project.ownerId && project.owner === state.currentUser.name)),
+        state.teams.some(
+          (team) => team.id === project.teamId && team.role === "owner",
+        )),
     );
 
   const deleteProject = async () => {
@@ -412,49 +417,8 @@ export function IdeaOpsDashboard({
     }
   };
 
-  const createProject = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const title = String(form.get("title") ?? "").trim();
-    const summary = String(form.get("summary") ?? "").trim();
-    const description = String(form.get("description") ?? "").trim();
-    const tagsValue = String(form.get("tags") ?? "");
-
-    if (!title || !summary) return false;
-    try {
-      const created = await api.createProject({
-        title,
-        summary,
-        description,
-        tags: tagsValue
-          .split(",")
-          .map((tag) => tag.trim())
-          .filter(Boolean),
-        members: form.getAll("members").map(String),
-      });
-
-      await refresh();
-      setCreateOpen(false);
-      setSelectedId(created.id);
-      if (created.aiStatus === "queued" && created.jobId) {
-        notify("想法已加入看板，AI 正在分析", "info");
-        setAiLoading(created.id);
-        void waitForAIJob(created.jobId)
-          .then(() => notify("新项目 AI 分析已完成"))
-          .catch((error: unknown) =>
-            notify(messageOf(error, "AI 分析失败"), "error"),
-          )
-          .finally(() => setAiLoading(null));
-      } else {
-        notify("想法已加入看板，可稍后手动运行 AI 分析");
-      }
-
-      return true;
-    } catch (error) {
-      notify(messageOf(error, "创建想法失败"), "error");
-
-      return false;
-    }
+  const openCreatePage = () => {
+    window.location.href = "/projects/new";
   };
 
   const generateDocument = async (project: Project) => {
@@ -505,13 +469,15 @@ export function IdeaOpsDashboard({
     url: string,
     enabled: boolean,
     events: string[],
+    appUrl: string,
   ) => {
-    await api.updateWebhook({ url, enabled, events });
+    await api.updateWebhook({ url, enabled, events, appUrl });
     setState((current) =>
       current
         ? {
             ...current,
             webhookUrl: url,
+            webhookAppUrl: appUrl,
             webhookEnabled: enabled,
             webhookEvents: events,
           }
@@ -619,13 +585,18 @@ export function IdeaOpsDashboard({
   };
 
   const navigate = (next: View) => {
-    if (next === "board") {
-      if (initialView !== "board") window.location.href = "/board";
-      else setView("board");
+    if (next === "admin") {
+      window.location.href = "/admin";
 
       return;
     }
-    if (initialView === "board") {
+    if (next === "board" || next === "teams") {
+      if (initialView !== next) window.location.href = `/${next}`;
+      else setView(next);
+
+      return;
+    }
+    if (initialView === "board" || initialView === "teams") {
       window.location.href = next === "overview" ? "/" : `/?view=${next}`;
 
       return;
@@ -690,7 +661,7 @@ export function IdeaOpsDashboard({
           projects={filteredProjects}
           state={state}
           onClearFilter={() => setQuery("")}
-          onCreate={() => setCreateOpen(true)}
+          onCreate={openCreatePage}
           onMarkRead={markNotificationsRead}
           onNavigate={navigate}
           onSelect={openProject}
@@ -709,10 +680,19 @@ export function IdeaOpsDashboard({
           tags={tags}
           onAnalyze={runAIAnalysis}
           onClearFilter={clearFilter}
-          onCreate={() => setCreateOpen(true)}
+          onCreate={openCreatePage}
           onDelete={setDeleteTarget}
           onMove={moveProject}
           onSelect={openProject}
+        />
+      ) : null}
+      {view === "teams" ? (
+        <TeamCenter
+          state={state}
+          onRefresh={async () => {
+            await refresh();
+          }}
+          onToast={notify}
         />
       ) : null}
       {view === "documents" ? (
@@ -764,13 +744,6 @@ export function IdeaOpsDashboard({
           onSaveDocument={saveDocument}
           onUpdate={saveProjectDetails}
           onUpload={uploadImage}
-        />
-      ) : null}
-      {isCreateOpen ? (
-        <CreateModal
-          users={state.users}
-          onClose={() => setCreateOpen(false)}
-          onSubmit={createProject}
         />
       ) : null}
       {isPasswordOpen ? (

@@ -6,6 +6,8 @@ import type {
   DocumentVersion,
   Project,
   ProjectStatus,
+  Team,
+  TeamDetail,
   User,
   UserRole,
   WorkspaceSettings,
@@ -61,6 +63,13 @@ export const api = {
     });
   },
 
+  register(name: string, email: string, password: string) {
+    return request<Session>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ name, email, password }),
+    });
+  },
+
   bootstrap() {
     return request<AppState>("/bootstrap");
   },
@@ -77,6 +86,7 @@ export const api = {
   },
 
   createProject(input: {
+    teamId: string;
     title: string;
     summary: string;
     description?: string;
@@ -156,7 +166,12 @@ export const api = {
     });
   },
 
-  updateWebhook(input: { url: string; enabled: boolean; events: string[] }) {
+  updateWebhook(input: {
+    url: string;
+    appUrl: string;
+    enabled: boolean;
+    events: string[];
+  }) {
     return request<{ updated: boolean }>("/settings/webhook", {
       method: "PUT",
       body: JSON.stringify(input),
@@ -197,6 +212,62 @@ export const api = {
     });
   },
 
+  listTeams() {
+    return request<Team[]>("/teams");
+  },
+
+  getTeam(id: string) {
+    return request<TeamDetail>(`/teams/${id}`);
+  },
+
+  createTeam(name: string, description: string) {
+    return request<Team>("/teams", {
+      method: "POST",
+      body: JSON.stringify({ name, description }),
+    });
+  },
+
+  updateTeam(
+    id: string,
+    input: Partial<{
+      name: string;
+      description: string;
+      webhookUrl: string;
+      webhookAppUrl: string;
+      webhookEnabled: boolean;
+      webhookEvents: string[];
+    }>,
+  ) {
+    return request<Team>(`/teams/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteTeam(id: string) {
+    return request<void>(`/teams/${id}`, { method: "DELETE" });
+  },
+
+  addTeamMember(id: string, email: string, role: "owner" | "member") {
+    return request<{ id: string; role: string }>(`/teams/${id}/members`, {
+      method: "POST",
+      body: JSON.stringify({ email, role }),
+    });
+  },
+
+  removeTeamMember(id: string, userId: string) {
+    return request<{ removed: boolean }>(`/teams/${id}/members`, {
+      method: "DELETE",
+      body: JSON.stringify({ userId }),
+    });
+  },
+
+  testTeamWebhook(id: string) {
+    return request<{ sent: boolean }>(`/teams/${id}/webhook/test`, {
+      method: "POST",
+    });
+  },
+
   createUser(input: {
     name: string;
     email: string;
@@ -217,6 +288,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(input),
     });
+  },
+
+  deleteUser(id: string) {
+    return request<void>(`/admin/users/${id}`, { method: "DELETE" });
   },
 
   listUsers() {
