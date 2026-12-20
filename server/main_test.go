@@ -289,6 +289,41 @@ func TestAIConnectionTestAndCredentialPreservation(t *testing.T) {
 	}
 }
 
+func TestAISettingsPreserveAndClearSearchKey(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	input := aiSettingsInput{
+		Model: "test-model", Temperature: 0.3, MaxTokens: 128, TimeoutSeconds: 10,
+		SystemPrompt: defaultSystemPrompt, AnalysisPrompt: defaultAnalysisPrompt, DocumentPrompt: defaultDocumentPrompt,
+		SearchEnabled: true, SearchAPIKey: "search-key",
+	}
+	save := func() string {
+		t.Helper()
+		body, _ := json.Marshal(input)
+		req := httptest.NewRequest(http.MethodPut, "/api/settings/ai", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+		res := httptest.NewRecorder()
+		s.withAdmin(s.updateAISettings)(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("save AI settings status = %d: %s", res.Code, res.Body.String())
+		}
+		return res.Body.String()
+	}
+	if body := save(); strings.Contains(body, "search-key") || !strings.Contains(body, `"searchApiKeyConfigured":true`) {
+		t.Fatalf("search key response = %s", body)
+	}
+	input.SearchAPIKey = ""
+	save()
+	if got := s.setting("anysearch_api_key"); got != "search-key" {
+		t.Fatalf("preserved search key = %q", got)
+	}
+	input.ClearSearchAPIKey = true
+	save()
+	if got := s.setting("anysearch_api_key"); got != "" {
+		t.Fatalf("cleared search key = %q", got)
+	}
+}
+
 func TestProjectDeleteRequiresCreatorOrAdmin(t *testing.T) {
 	s := testServer(t)
 	admin := testUser(t, s, "admin@example.com")
@@ -419,28 +454,300 @@ func TestCreateUserRequiresPasswordAndProtectsCurrentAdmin(t *testing.T) {
 func TestCommentOnlyQueuesAIWhenMentioned(t *testing.T) {
 	s := testServer(t)
 	admin := testUser(t, s, "admin@example.com")
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": `{"score":80,"label":"完成","comment":"已回复"}`}}}})
+	prompts := make(chan string, 1)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if len(payload.Messages) > 1 {
+			prompts <- payload.Messages[1].Content
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": `{"comment":"建议使用现有会话表，并先验证过期清理。"}`}}}})
 	}))
 	defer receiver.Close()
 	configureTestAI(t, s, receiver.URL)
 	projectID := createTestProject(t, s, admin, "评论触发")
-	for _, test := range []struct {
-		body string
-		want string
-	}{{"普通讨论", "disabled"}, {"请 @AI 分析一下", "queued"}} {
-		body, _ := json.Marshal(map[string]string{"body": test.body})
-		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/comments", bytes.NewReader(body))
+	submit := func(body string) (string, string) {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]string{"body": body})
+		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/comments", bytes.NewReader(payload))
 		req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
 		res := httptest.NewRecorder()
 		s.withAuth(s.projectRoute)(res, req)
 		var result struct {
 			AIStatus string `json:"aiStatus"`
+			JobID    string `json:"jobId"`
 		}
 		_ = json.Unmarshal(res.Body.Bytes(), &result)
-		if res.Code != http.StatusCreated || result.AIStatus != test.want {
-			t.Fatalf("comment %q status = %d aiStatus = %q", test.body, res.Code, result.AIStatus)
+		if res.Code != http.StatusCreated {
+			t.Fatalf("comment %q status = %d: %s", body, res.Code, res.Body.String())
 		}
+		return result.AIStatus, result.JobID
+	}
+	if status, jobID := submit("普通讨论：当前使用 SQLite"); status != "disabled" || jobID != "" {
+		t.Fatalf("ordinary comment aiStatus = %q jobId = %q", status, jobID)
+	}
+	status, jobID := submit("@AI 登录状态应该如何保存？")
+	if status != "queued" || jobID == "" {
+		t.Fatalf("mentioned comment aiStatus = %q jobId = %q", status, jobID)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		jobs, err := s.aiJobs(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) == 1 && jobs[0].ID == jobID && jobs[0].Kind == "comment" && jobs[0].Status == "succeeded" {
+			break
+		}
+		if len(jobs) > 0 && jobs[0].Status == "failed" {
+			t.Fatalf("comment reply failed: %s", jobs[0].Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("comment reply jobs = %+v", jobs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	prompt := <-prompts
+	for _, expected := range []string{"评论触发", "普通讨论：当前使用 SQLite", "@AI 登录状态应该如何保存？"} {
+		if !strings.Contains(prompt, expected) {
+			t.Fatalf("comment prompt missing %q: %s", expected, prompt)
+		}
+	}
+	if strings.Contains(prompt, "评分综合考虑") {
+		t.Fatalf("comment reply used analysis prompt: %s", prompt)
+	}
+	project, err := s.projectByID(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.Status != "idea" || project.AIScore != 0 || project.AILabel != "待分析" {
+		t.Fatalf("comment reply changed project analysis: %+v", project)
+	}
+	if len(project.Comments) != 3 || !project.Comments[2].IsAI || project.Comments[2].Body != "建议使用现有会话表，并先验证过期清理。" {
+		t.Fatalf("comment reply comments = %+v", project.Comments)
+	}
+}
+
+func TestCommentReplyAgentUsesProjectContextAndAnySearch(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	var aiRequests int
+	aiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		aiRequests++
+		var payload struct {
+			Messages []chatMessage `json:"messages"`
+			Tools    []chatTool    `json:"tools"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if len(payload.Tools) != 7 || payload.Tools[5].Function.Name != "anysearch_search" || payload.Tools[6].Function.Name != "anysearch_extract" {
+			t.Errorf("agent tools = %+v", payload.Tools)
+		}
+		if aiRequests == 1 {
+			prompt := payload.Messages[1].Content
+			for _, expected := range []string{"评论触发", "用于验证项目流程", "完整的项目描述", "普通讨论：当前使用 SQLite", "@AI 登录状态应该如何保存？", "v0.1", "# 架构决策"} {
+				if !strings.Contains(prompt, expected) {
+					t.Errorf("agent project context missing %q", expected)
+				}
+			}
+		}
+		var message map[string]any
+		switch aiRequests {
+		case 1:
+			message = map[string]any{"role": "assistant", "content": "", "tool_calls": []map[string]any{{
+				"id": "call-search", "type": "function", "function": map[string]string{"name": "anysearch_search", "arguments": `{"query":"SQLite 会话存储","max_results":3}`},
+			}}}
+		case 2:
+			if !strings.Contains(payload.Messages[len(payload.Messages)-1].Content, "https://example.com/session") {
+				t.Errorf("search result was not returned to model: %+v", payload.Messages)
+			}
+			message = map[string]any{"role": "assistant", "content": "", "tool_calls": []map[string]any{{
+				"id": "call-extract", "type": "function", "function": map[string]string{"name": "anysearch_extract", "arguments": `{"url":"https://example.com/session"}`},
+			}}}
+		default:
+			if !strings.Contains(payload.Messages[len(payload.Messages)-1].Content, "会话表需要定期清理过期记录") {
+				t.Errorf("extracted page was not returned to model: %+v", payload.Messages)
+			}
+			message = map[string]any{"role": "assistant", "content": `{"comment":"建议使用会话表并清理过期记录。[参考资料](https://example.com/session)"}`}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": message}}})
+	}))
+	defer aiServer.Close()
+	mcpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID     any            `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		if r.Header.Get("Authorization") != "Bearer search-key" || r.Header.Get("X-Anysearch-Client") != "mcp/1.0.0" {
+			t.Errorf("unexpected MCP headers: %+v", r.Header)
+		}
+		switch request.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "session-test")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "serverInfo": map[string]string{"name": "anysearch", "version": "test"}}})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/call":
+			if r.Header.Get("Mcp-Session-Id") != "session-test" {
+				t.Errorf("missing MCP session header: %+v", r.Header)
+			}
+			name, _ := request.Params["name"].(string)
+			text := "## Search Results\nhttps://example.com/session"
+			if name == "extract" {
+				text = "# 会话设计\n会话表需要定期清理过期记录。"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": map[string]any{"content": []map[string]string{{"type": "text", "text": text}}}})
+		default:
+			t.Errorf("unexpected MCP method: %s", request.Method)
+		}
+	}))
+	defer mcpServer.Close()
+	originalEndpoint := anySearchEndpoint
+	anySearchEndpoint = mcpServer.URL
+	t.Cleanup(func() { anySearchEndpoint = originalEndpoint })
+	configureTestAI(t, s, aiServer.URL)
+	if err := s.putSettings(map[string]string{"ai_search_enabled": "1", "anysearch_api_key": "search-key"}); err != nil {
+		t.Fatal(err)
+	}
+	projectID := createTestProject(t, s, admin, "评论触发")
+	for _, comment := range []struct {
+		id   string
+		body string
+	}{{"c-context", "普通讨论：当前使用 SQLite"}, {"c-question", "@AI 登录状态应该如何保存？"}} {
+		if _, err := s.db.Exec("INSERT INTO comments(id,project_id,author,initials,body,created_at,is_ai) VALUES(?,?,?,?,?,?,0)", comment.id, projectID, "测试管理员", "测", comment.body, "刚刚"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec("INSERT INTO document_versions(id,project_id,label,created_at,author,content,change_summary,source_comment_count) VALUES(?,?,?,?,?,?,?,?)", "v-test", projectID, "v0.1", "刚刚", "AI 助手", "# 架构决策\n使用 SQLite。", "初始方案", 1); err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.projectByID(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := s.requestCommentReply(project, "c-question", admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply != "建议使用会话表并清理过期记录。[参考资料](https://example.com/session)" {
+		t.Fatalf("agent reply = %q", reply)
+	}
+	if aiRequests != 3 {
+		t.Fatalf("agent AI requests = %d", aiRequests)
+	}
+}
+
+func TestProjectRepositoryPermissionsCRUDAndAgentAudit(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	projectID := createTestProject(t, s, admin, "工程仓库")
+	project, _ := s.projectByID(projectID)
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		return res
+	}
+	res := request(http.MethodGet, "/api/projects/"+projectID+"/files", "")
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "README.md") {
+		t.Fatalf("repository README status = %d: %s", res.Code, res.Body.String())
+	}
+	res = request(http.MethodPost, "/api/projects/"+projectID+"/files", `{"path":"docs/specs/API.md","type":"file","content":"# API\n\n初始接口"}`)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create repository file status = %d: %s", res.Code, res.Body.String())
+	}
+	res = request(http.MethodPut, "/api/projects/"+projectID+"/files/content", `{"path":"docs/specs/API.md","content":"# API\n\n更新后的接口"}`)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "更新后的接口") {
+		t.Fatalf("update repository file status = %d: %s", res.Code, res.Body.String())
+	}
+	res = request(http.MethodPost, "/api/projects/"+projectID+"/files", `{"path":"../outside.md","type":"file","content":"越界"}`)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("path traversal status = %d", res.Code)
+	}
+	files, err := s.repositoryFiles(projectID)
+	if err != nil || len(files) != 4 {
+		t.Fatalf("repository files = %+v, err = %v", files, err)
+	}
+	if files[0].Path != "docs" || files[1].Path != "docs/specs" || files[2].Path != "docs/specs/API.md" || files[3].Path != "README.md" {
+		t.Fatalf("repository hierarchy order = %+v", files)
+	}
+	call := chatToolCall{ID: "call-write", Type: "function"}
+	call.Function.Name = "project_write_file"
+	call.Function.Arguments = `{"path":"docs/AGENT.md","content":"# Agent 文档"}`
+	if _, err := executeProjectTool(s, project, admin, call); err != nil {
+		t.Fatal(err)
+	}
+	item, err := s.repositoryFileByPath(projectID, "docs/AGENT.md")
+	if err != nil || item.Content != "# Agent 文档" || !strings.Contains(item.UpdatedBy, "测试管理员 触发") {
+		t.Fatalf("agent file = %+v, err = %v", item, err)
+	}
+	outside := addTestUser(t, s, "u-outside-repo", "外部用户", "outside-repo@example.com", "member")
+	if _, err := executeProjectTool(s, project, outside, call); err == nil {
+		t.Fatal("outside user modified repository through agent")
+	}
+	logs, err := s.logs(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string]string{}
+	for _, entry := range logs {
+		actions[entry.Action] = entry.Actor
+	}
+	if actions["repo.file.create"] == "" || actions["repo.file.update"] == "" {
+		t.Fatalf("repository audit = %+v", actions)
+	}
+	res = request(http.MethodDelete, "/api/projects/"+projectID+"/files/content?path=docs", "")
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("delete repository directory status = %d", res.Code)
+	}
+	files, _ = s.repositoryFiles(projectID)
+	if len(files) != 1 || files[0].Path != "README.md" {
+		t.Fatalf("repository files after recursive delete = %+v", files)
+	}
+}
+
+func TestAdminAssignsMultipleTeamsWithOwnerProtection(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	teamA := ensureTestTeam(t, s, admin)
+	teamB := createAdditionalTestTeam(t, s, admin, "第二团队")
+	member := addTestUser(t, s, "u-multi-team", "多团队用户", "multi-team@example.com", "member")
+	update := func(teamIDs []string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"teamIds": teamIDs, "teamRole": "owner"})
+		req := httptest.NewRequest(http.MethodPatch, "/api/admin/users/"+member.ID, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+		res := httptest.NewRecorder()
+		s.withAdmin(s.updateUser)(res, req)
+		return res
+	}
+	if res := update([]string{teamA, teamB}); res.Code != http.StatusOK {
+		t.Fatalf("assign multiple teams status = %d: %s", res.Code, res.Body.String())
+	}
+	teams, err := s.teamsForUser(member)
+	if err != nil || len(teams) != 2 {
+		t.Fatalf("member teams = %+v, err = %v", teams, err)
+	}
+	if res := update([]string{teamA}); res.Code != http.StatusOK {
+		t.Fatalf("remove team status = %d: %s", res.Code, res.Body.String())
+	}
+	teams, _ = s.teamsForUser(member)
+	if len(teams) != 1 || teams[0].ID != teamA || teams[0].Role != "owner" {
+		t.Fatalf("updated member teams = %+v", teams)
+	}
+	personalTeam := createAdditionalTestTeam(t, s, member, "个人负责团队")
+	if res := update([]string{}); res.Code != http.StatusBadRequest {
+		t.Fatalf("remove last owner status = %d, want 400", res.Code)
+	}
+	if role, _ := s.teamRole(personalTeam, member.ID); role != "owner" {
+		t.Fatalf("last owner role = %q", role)
 	}
 }
 
@@ -633,6 +940,33 @@ func TestOnlyAdminsCanDeleteAIComments(t *testing.T) {
 	}
 }
 
+func TestAllProjectStatusChangesTriggerWebhook(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	projectID := createTestProject(t, s, admin, "全阶段推送")
+	requests := 0
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(`{"errcode":0}`))
+	}))
+	defer receiver.Close()
+	if err := s.putSettings(map[string]string{"webhook_url": receiver.URL, "webhook_enabled": "1", "webhook_events": "status_change"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"paused", "paused", "analysis", "idea"} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/projects/"+projectID, strings.NewReader(`{"status":"`+status+`"}`))
+		req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("status %s response = %d: %s", status, res.Code, res.Body.String())
+		}
+	}
+	if requests != 3 {
+		t.Fatalf("status webhook requests = %d, want 3", requests)
+	}
+}
+
 func TestRichProjectWebhookMarkdownCards(t *testing.T) {
 	s := testServer(t)
 	var messages []string
@@ -653,7 +987,7 @@ func TestRichProjectWebhookMarkdownCards(t *testing.T) {
 		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
 	}))
 	defer receiver.Close()
-	if err := s.putSettings(map[string]string{"webhook_url": receiver.URL, "webhook_app_url": "https://ideaops.example.com", "webhook_enabled": "1", "webhook_events": "new_idea,document_update,status_change"}); err != nil {
+	if err := s.putSettings(map[string]string{"webhook_url": receiver.URL, "webhook_app_url": "https://ideaops.example.com", "webhook_enabled": "1", "webhook_events": "new_idea,ai_analysis,ai_score,comment_create,document_update,status_change"}); err != nil {
 		t.Fatal(err)
 	}
 	project := Project{ID: "p-123", Title: "知识库 *AI*", Summary: "提升 <检索> 质量", Status: "done"}
@@ -667,10 +1001,19 @@ func TestRichProjectWebhookMarkdownCards(t *testing.T) {
 	if err := s.sendProjectStatusWebhook(project, "已完成"); err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 3 {
+	if err := s.sendProjectCommentWebhook(project, Comment{Author: "研发成员", Body: "建议补充 **灰度方案**"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sendProjectScoreWebhook(project, 76, analysis); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sendProjectCreatedWebhook(project); err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 6 {
 		t.Fatalf("messages = %d", len(messages))
 	}
-	for _, expected := range []string{"### IdeaOps · 新项目 AI 分析", "**知识库 \\*AI\\***", "提升 &lt;检索&gt; 质量", `<font color="info">**91 / 100 · 优先推进**</font>`, "**先验证核心流程**", "[查看项目详情 · 打开 IdeaOps](https://ideaops.example.com/project?id=p-123)"} {
+	for _, expected := range []string{"### IdeaOps · AI 智能分析完成", "**知识库 \\*AI\\***", "提升 &lt;检索&gt; 质量", `<font color="info">**91 / 100 · 优先推进**</font>`, "**先验证核心流程**", "[查看项目详情 · 打开 IdeaOps](https://ideaops.example.com/project?id=p-123)"} {
 		if !strings.Contains(messages[0], expected) {
 			t.Errorf("analysis card missing %q:\n%s", expected, messages[0])
 		}
@@ -680,6 +1023,15 @@ func TestRichProjectWebhookMarkdownCards(t *testing.T) {
 	}
 	if !strings.Contains(messages[2], `<font color="info">**已完成**</font>`) || !strings.Contains(messages[2], "`IDEA-123`") {
 		t.Fatalf("status card = %s", messages[2])
+	}
+	if !strings.Contains(messages[3], "新评论") || !strings.Contains(messages[3], "灰度方案") {
+		t.Fatalf("comment card = %s", messages[3])
+	}
+	if !strings.Contains(messages[4], "76 → 91 / 100") {
+		t.Fatalf("score card = %s", messages[4])
+	}
+	if !strings.Contains(messages[5], "新项目创建") {
+		t.Fatalf("created card = %s", messages[5])
 	}
 }
 
@@ -838,7 +1190,7 @@ func TestTeamOwnerPermissionsAndWebhookIsolation(t *testing.T) {
 	defer receiverA.Close()
 	receiverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requestsB++; _, _ = w.Write([]byte(`{"errcode":0}`)) }))
 	defer receiverB.Close()
-	if err := s.putSettings(map[string]string{"team:" + teamA + ":url": receiverA.URL, "team:" + teamA + ":enabled": "1", "team:" + teamA + ":events": "new_idea", "team:" + teamB + ":url": receiverB.URL, "team:" + teamB + ":enabled": "1", "team:" + teamB + ":events": "new_idea"}); err != nil {
+	if err := s.putSettings(map[string]string{"team:" + teamA + ":url": receiverA.URL, "team:" + teamA + ":enabled": "1", "team:" + teamA + ":events": "ai_analysis", "team:" + teamB + ":url": receiverB.URL, "team:" + teamB + ":enabled": "1", "team:" + teamB + ":events": "ai_analysis"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.sendProjectAnalysisWebhook(first, aiAnalysis{Score: 80, Label: "A", Comment: "A"}); err != nil {

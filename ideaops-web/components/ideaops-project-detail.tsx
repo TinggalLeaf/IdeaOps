@@ -9,19 +9,19 @@ import { STATUS_META, STATUS_ORDER } from "./ideaops-data";
 import { Avatar, Icon, Score } from "./ideaops-ui";
 import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
+import { RepositoryBrowser } from "./repository-browser";
 
 import { projectCode } from "@/lib/format";
-import { diffLines } from "@/lib/diff";
 
 type DrawerTab = "overview" | "discussion" | "docs" | "settings";
 const DRAWER_TABS: {
   id: DrawerTab;
   label: string;
-  icon: "info" | "message" | "file" | "settings";
+  icon: "info" | "message" | "code" | "settings";
 }[] = [
   { id: "overview", label: "概览", icon: "info" },
   { id: "discussion", label: "讨论", icon: "message" },
-  { id: "docs", label: "文档", icon: "file" },
+  { id: "docs", label: "仓库", icon: "code" },
   { id: "settings", label: "项目设置", icon: "settings" },
 ];
 
@@ -210,8 +210,6 @@ export function ProjectDrawer({
   aiLoading,
   onComment,
   onGenerate,
-  onSaveDocument,
-  onUpload,
   currentUserInitials,
   currentUserName,
   canEdit,
@@ -227,8 +225,6 @@ export function ProjectDrawer({
   aiLoading: boolean;
   onComment: (id: string, body: string, replyTo?: string) => Promise<void>;
   onGenerate: (project: Project) => Promise<void>;
-  onSaveDocument: (project: Project, content: string) => Promise<void>;
-  onUpload: (file: File) => Promise<string>;
   currentUserInitials: string;
   currentUserName: string;
   canEdit: boolean;
@@ -242,30 +238,7 @@ export function ProjectDrawer({
   const [comment, setComment] = React.useState("");
   const [replyTo, setReplyTo] = React.useState("");
   const [sending, setSending] = React.useState(false);
-  const [docTab, setDocTab] = React.useState<"latest" | "diff">("latest");
-  const [editingDoc, setEditingDoc] = React.useState(false);
-  const [versionIndex, setVersionIndex] = React.useState(0);
   const [docBusy, setDocBusy] = React.useState(false);
-  const [uploading, setUploading] = React.useState(false);
-  const [uploadError, setUploadError] = React.useState("");
-  const [draftDoc, setDraftDoc] = React.useState(
-    project.documentVersions[0]?.content ?? "",
-  );
-  const fileInput = React.useRef<HTMLInputElement>(null);
-
-  const latest = project.documentVersions[0];
-  const activeVersion = project.documentVersions[versionIndex] ?? latest;
-  const previousVersion = project.documentVersions[versionIndex + 1];
-  const activeDiff = activeVersion
-    ? diffLines(previousVersion?.content ?? "", activeVersion.content)
-    : [];
-  const diffAdditions = activeDiff.filter(
-    (line) => line.type === "added",
-  ).length;
-  const diffDeletions = activeDiff.filter(
-    (line) => line.type === "removed",
-  ).length;
-  const hasDiffChanges = diffAdditions > 0 || diffDeletions > 0;
   const aiComment = [...project.comments].reverse().find((item) => item.isAI);
   const visibleTabs = DRAWER_TABS.filter(
     (item) => item.id !== "settings" || canEdit,
@@ -274,31 +247,6 @@ export function ProjectDrawer({
   React.useEffect(() => {
     if (tab === "settings" && !canEdit) setTab("overview");
   }, [canEdit, tab]);
-  React.useEffect(() => setDraftDoc(latest?.content ?? ""), [latest?.content]);
-  React.useEffect(
-    () => setVersionIndex(0),
-    [project.id, project.documentVersions.length],
-  );
-
-  const readImage = async (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      setUploadError("请选择图片文件");
-
-      return;
-    }
-    setUploading(true);
-    setUploadError("");
-    try {
-      const url = await onUpload(file);
-
-      setDraftDoc((current) => `${current}\n\n![${file.name}](${url})`);
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : "图片上传失败");
-    } finally {
-      setUploading(false);
-    }
-  };
-
   const submitComment = async () => {
     if (!comment.trim() || sending) return;
     setSending(true);
@@ -317,16 +265,6 @@ export function ProjectDrawer({
     setDocBusy(true);
     try {
       await onGenerate(project);
-    } finally {
-      setDocBusy(false);
-    }
-  };
-
-  const saveDoc = async () => {
-    setDocBusy(true);
-    try {
-      await onSaveDocument(project, draftDoc);
-      setEditingDoc(false);
     } finally {
       setDocBusy(false);
     }
@@ -403,9 +341,6 @@ export function ProjectDrawer({
             <Icon name={item.icon} size={15} />
             {item.label}
             {item.id === "discussion" ? <b>{project.comments.length}</b> : null}
-            {item.id === "docs" ? (
-              <b>{project.documentVersions.length}</b>
-            ) : null}
           </button>
         ))}
       </div>
@@ -651,225 +586,30 @@ export function ProjectDrawer({
         {tab === "docs" ? (
           <div
             aria-labelledby="drawer-tab-docs"
-            className="drawer-panel"
+            className="drawer-panel repository-drawer-panel"
             id="drawer-panel-docs"
             role="tabpanel"
           >
             <div className="doc-head">
               <div>
                 <span className="section-kicker">
-                  <Icon name="file" size={14} />
-                  项目文档
+                  <Icon name="code" size={14} />
+                  项目仓库
                 </span>
-                <h3>
-                  {latest
-                    ? `${latest.label} · ${latest.changeSummary}`
-                    : "还没有文档"}
-                </h3>
+                <h3>工程文档、README 与项目文件</h3>
+                <p>可直接编辑，或在讨论中通过 @AI 让 Agent 修改。</p>
               </div>
-              <div className="doc-actions">
-                {latest && canEdit ? (
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    type="button"
-                    onClick={() => {
-                      setEditingDoc((current) => !current);
-                      setDraftDoc(latest.content);
-                    }}
-                  >
-                    <Icon name="edit" size={14} />
-                    {editingDoc ? "取消编辑" : "编辑文档"}
-                  </button>
-                ) : null}
-                <button
-                  className="btn btn-outline btn-sm"
-                  disabled={!canEdit || docBusy}
-                  type="button"
-                  onClick={() => void generate()}
-                >
-                  <Icon name="spark" size={14} />
-                  {docBusy ? "处理中…" : "生成文档"}
-                </button>
-              </div>
+              <button
+                className="btn btn-outline btn-sm"
+                disabled={!canEdit || docBusy}
+                type="button"
+                onClick={() => void generate()}
+              >
+                <Icon name="spark" size={14} />
+                {docBusy ? "处理中…" : "生成工程文档"}
+              </button>
             </div>
-
-            {latest && editingDoc ? (
-              <div className="markdown-editor">
-                <MarkdownComposer
-                  label="Markdown 文档编辑器"
-                  placeholder="使用 Markdown 编写工程文档…"
-                  rows={16}
-                  value={draftDoc}
-                  onChange={setDraftDoc}
-                />
-                <input
-                  ref={fileInput}
-                  hidden
-                  accept="image/*"
-                  type="file"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-
-                    if (file) void readImage(file);
-                  }}
-                />
-                <button
-                  className="upload-dropzone"
-                  type="button"
-                  onClick={() => fileInput.current?.click()}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const file = event.dataTransfer.files[0];
-
-                    if (file) void readImage(file);
-                  }}
-                >
-                  <Icon name="image" size={16} />
-                  {uploading
-                    ? "正在上传图片…"
-                    : "拖入图片或点击上传，自动插入 Markdown 引用"}
-                </button>
-                {uploadError ? (
-                  <p className="field-error">{uploadError}</p>
-                ) : null}
-                <div className="editor-actions">
-                  <button
-                    className="btn btn-primary"
-                    disabled={docBusy || !draftDoc.trim()}
-                    type="button"
-                    onClick={() => void saveDoc()}
-                  >
-                    <Icon name="check" size={15} />
-                    保存新版本
-                  </button>
-                </div>
-              </div>
-            ) : latest ? (
-              <>
-                <div className="doc-tabs">
-                  <div
-                    aria-label="文档视图"
-                    className="chip-group"
-                    role="group"
-                  >
-                    <button
-                      aria-pressed={docTab === "latest"}
-                      className={docTab === "latest" ? "chip active" : "chip"}
-                      type="button"
-                      onClick={() => setDocTab("latest")}
-                    >
-                      文档内容
-                    </button>
-                    <button
-                      aria-pressed={docTab === "diff"}
-                      className={docTab === "diff" ? "chip active" : "chip"}
-                      type="button"
-                      onClick={() => setDocTab("diff")}
-                    >
-                      版本 Diff
-                    </button>
-                  </div>
-                  <select
-                    aria-label="查看历史版本"
-                    value={versionIndex}
-                    onChange={(event) =>
-                      setVersionIndex(Number(event.target.value))
-                    }
-                  >
-                    {project.documentVersions.map((version, index) => (
-                      <option key={version.id} value={index}>
-                        {version.label} · {version.createdAt}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="doc-version-count">
-                    共 {project.documentVersions.length} 个版本
-                  </span>
-                </div>
-                {docTab === "latest" && activeVersion ? (
-                  <MarkdownView content={activeVersion.content} />
-                ) : (
-                  <div className="diff-card">
-                    <div className="diff-summary">
-                      <div>
-                        <Icon name="history" size={15} />
-                        <strong>
-                          {previousVersion?.label ?? "空文档"} →{" "}
-                          {activeVersion?.label}
-                        </strong>
-                        <span>
-                          {previousVersion ? "逐行对比" : "首个版本全部新增"}
-                        </span>
-                      </div>
-                      <div
-                        aria-label={`${diffAdditions} 行新增，${diffDeletions} 行删除`}
-                        className="diff-counts"
-                      >
-                        <span className="diff-add-count">+{diffAdditions}</span>
-                        <span className="diff-delete-count">
-                          −{diffDeletions}
-                        </span>
-                      </div>
-                    </div>
-                    {hasDiffChanges ? (
-                      <div
-                        aria-label="文档逐行变更对比"
-                        className="diff-view"
-                        role="table"
-                      >
-                        {activeDiff.map((line, index) => (
-                          <div
-                            key={`${line.type}-${line.oldLine ?? "new"}-${line.newLine ?? "old"}-${index}`}
-                            className={`diff-line diff-${line.type}`}
-                            role="row"
-                          >
-                            <span className="diff-line-number" role="cell">
-                              {line.oldLine ?? ""}
-                            </span>
-                            <span className="diff-line-number" role="cell">
-                              {line.newLine ?? ""}
-                            </span>
-                            <span className="diff-marker" role="cell">
-                              {line.type === "added"
-                                ? "+"
-                                : line.type === "removed"
-                                  ? "−"
-                                  : ""}
-                            </span>
-                            <span className="diff-line-text" role="cell">
-                              {line.text || " "}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="diff-empty">
-                        <Icon name="checkCircle" size={17} />
-                        两个版本没有文本差异
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="empty-doc">
-                <span className="empty-icon">
-                  <Icon name="file" size={22} />
-                </span>
-                <strong>还没有文档</strong>
-                <span>AI 会根据项目讨论生成结构化文档。</span>
-                <button
-                  className="btn btn-outline btn-sm"
-                  disabled={!canEdit || docBusy}
-                  type="button"
-                  onClick={() => void generate()}
-                >
-                  <Icon name="spark" size={14} />
-                  立即生成
-                </button>
-              </div>
-            )}
+            <RepositoryBrowser canEdit={canEdit} project={project} />
           </div>
         ) : null}
 

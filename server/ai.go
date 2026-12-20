@@ -27,6 +27,36 @@ type aiDocument struct {
 	Summary string `json:"summary"`
 }
 
+type chatMessage struct {
+	Role       string         `json:"role"`
+	Content    string         `json:"content,omitempty"`
+	ToolCalls  []chatToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+}
+
+type chatToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type chatTool struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		Parameters  map[string]any `json:"parameters"`
+	} `json:"function"`
+}
+
+type chatCompletionResult struct {
+	Content   string
+	ToolCalls []chatToolCall
+}
+
 func (s *Server) aiConfig() AIConfig {
 	temperature, err := strconv.ParseFloat(s.setting("ai_temperature"), 64)
 	if err != nil {
@@ -48,6 +78,8 @@ func (s *Server) aiConfig() AIConfig {
 		AutoAnalyze:    s.setting("ai_auto_analyze") == "1",
 		AutoDocument:   s.setting("ai_auto_document") == "1",
 		CommentReply:   s.setting("ai_comment_reply") == "1",
+		SearchEnabled:  s.setting("ai_search_enabled") == "1",
+		SearchAPIKey:   s.setting("anysearch_api_key"),
 	}
 }
 
@@ -58,6 +90,7 @@ func publicAISettings(config AIConfig) AISettings {
 		TimeoutSeconds: config.TimeoutSeconds, SystemPrompt: config.SystemPrompt,
 		AnalysisPrompt: config.AnalysisPrompt, DocumentPrompt: config.DocumentPrompt,
 		AutoAnalyze: config.AutoAnalyze, AutoDocument: config.AutoDocument, CommentReply: config.CommentReply,
+		SearchEnabled: config.SearchEnabled, SearchAPIKeyConfigured: config.SearchAPIKey != "",
 	}
 }
 
@@ -91,10 +124,12 @@ func (s *Server) aiReady() bool {
 }
 
 func (s *Server) queueAIJob(projectID, kind string) (string, error) {
-	var existing string
-	err := s.db.QueryRow("SELECT id FROM ai_jobs WHERE project_id=? AND kind=? AND status IN ('queued','running') LIMIT 1", projectID, kind).Scan(&existing)
-	if err == nil {
-		return existing, nil
+	if kind != "comment" {
+		var existing string
+		err := s.db.QueryRow("SELECT id FROM ai_jobs WHERE project_id=? AND kind=? AND status IN ('queued','running') LIMIT 1", projectID, kind).Scan(&existing)
+		if err == nil {
+			return existing, nil
+		}
 	}
 	jobID := fmt.Sprintf("job-%d", time.Now().UnixNano())
 	if _, err := s.db.Exec("INSERT INTO ai_jobs(id,project_id,kind,status,created_at) VALUES(?,?,?,'queued',?)", jobID, projectID, kind, time.Now().Format("2006-01-02 15:04:05")); err != nil {
@@ -159,8 +194,9 @@ func (s *Server) runAnalysisJob(jobID, projectID, eventType string) {
 			if err == nil {
 				s.addNotification("AI 分析已完成", fmt.Sprintf("%s · 评分 %d", project.Title, analysis.Score), "comment", false, projectID)
 				s.audit("AI 助手", "project.analyze", projectID, analysis.Label)
-				if eventType == "new_idea" {
-					_ = s.sendProjectAnalysisWebhook(project, analysis)
+				_ = s.sendProjectAnalysisWebhook(project, analysis)
+				if project.AIScore != analysis.Score {
+					_ = s.sendProjectScoreWebhook(project, project.AIScore, analysis)
 				}
 			}
 		}
@@ -171,6 +207,254 @@ func (s *Server) runAnalysisJob(jobID, projectID, eventType string) {
 		s.audit("AI 助手", "project.analyze.failed", projectID, err.Error())
 	}
 	s.finishAIJob(jobID, err)
+}
+
+func (s *Server) runCommentReplyJob(jobID, projectID, commentID string, actor User) {
+	agentActor := "AI 助手（" + actor.Name + " 触发）"
+	_, _ = s.db.Exec("UPDATE ai_jobs SET status='running' WHERE id=?", jobID)
+	project, err := s.projectByID(projectID)
+	var reply string
+	if err == nil {
+		reply, err = s.requestCommentReply(project, commentID, actor)
+	}
+	if err == nil {
+		var tx *sql.Tx
+		tx, err = s.db.Begin()
+		if err == nil {
+			replyID := fmt.Sprintf("c-%d", time.Now().UnixNano())
+			var inserted sql.Result
+			inserted, err = tx.Exec("INSERT INTO comments(id,project_id,author,initials,body,created_at,is_ai) SELECT ?,?,?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM comments WHERE id=? AND project_id=? AND is_ai=0)", replyID, projectID, "AI 助手", "AI", reply, "刚刚", commentID, projectID)
+			if err == nil {
+				if count, countErr := inserted.RowsAffected(); countErr != nil || count == 0 {
+					err = fmt.Errorf("触发回复的评论已删除")
+				}
+			}
+			if err == nil {
+				_, err = tx.Exec("UPDATE projects SET updated_at=? WHERE id=?", "刚刚", projectID)
+			}
+			if err == nil {
+				err = tx.Commit()
+			} else {
+				_ = tx.Rollback()
+			}
+		}
+	}
+	if err != nil {
+		s.addNotification("AI 回复失败", project.Title+" · "+err.Error(), "comment", false, projectID)
+		s.audit(agentActor, "comment.ai.reply.failed", projectID, err.Error())
+	} else {
+		s.addNotification("AI 回复已完成", project.Title, "comment", false, projectID)
+		s.audit(agentActor, "comment.ai.reply", projectID, commentID)
+		_ = s.sendProjectCommentWebhook(project, Comment{Author: "AI 助手", Body: reply, IsAI: true})
+	}
+	s.finishAIJob(jobID, err)
+}
+
+func (s *Server) requestCommentReply(project Project, commentID string, actor User) (string, error) {
+	config := s.aiConfig()
+	if !config.Enabled {
+		return "", fmt.Errorf("AI 服务未启用，请由管理员在设置中配置")
+	}
+	if err := validateAIConnection(config); err != nil {
+		return "", err
+	}
+	projectContext := project
+	projectContext.Comments = make([]Comment, 0, len(project.Comments))
+	found := false
+	for _, comment := range project.Comments {
+		projectContext.Comments = append(projectContext.Comments, comment)
+		if comment.ID == commentID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("触发回复的评论不存在")
+	}
+	_ = s.ensureProjectRepository(project)
+	repositoryFiles, _ := s.repositoryFiles(project.ID)
+	contextJSON, _ := json.MarshalIndent(struct {
+		Project
+		RepositoryFiles []RepositoryFile `json:"repositoryFiles"`
+	}{Project: projectContext, RepositoryFiles: repositoryFiles}, "", "  ")
+	prompt := renderPrompt(defaultCommentReplyPrompt, map[string]string{
+		"project": string(contextJSON), "commentId": commentID,
+	}) + "\n只返回符合上述结构的 JSON。"
+	messages := []chatMessage{
+		{Role: "system", Content: coalesce(config.SystemPrompt, defaultSystemPrompt)},
+		{Role: "user", Content: prompt},
+	}
+	tools := projectAgentTools()
+	var searchClient *anySearchClient
+	if config.SearchEnabled && config.SearchAPIKey != "" {
+		tools = append(tools, anySearchTools()...)
+		searchClient = newAnySearchClient(config)
+	}
+	for range 6 {
+		result, err := s.chatCompletionWithTools(config, messages, tools)
+		if err != nil {
+			return "", err
+		}
+		if len(result.ToolCalls) == 0 {
+			return parseCommentReply(result.Content)
+		}
+		messages = append(messages, chatMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})
+		for _, call := range result.ToolCalls {
+			var output string
+			if strings.HasPrefix(call.Function.Name, "project_") {
+				output, err = executeProjectTool(s, project, actor, call)
+			} else {
+				output, err = executeAnySearchTool(searchClient, call)
+			}
+			if err != nil {
+				return "", err
+			}
+			messages = append(messages, chatMessage{Role: "tool", Content: output, ToolCallID: call.ID})
+		}
+	}
+	return "", fmt.Errorf("AI Agent 达到最大检索轮次，请缩小问题范围后重试")
+}
+
+func parseCommentReply(content string) (string, error) {
+	var result struct {
+		Comment string `json:"comment"`
+	}
+	if err := json.Unmarshal([]byte(extractJSON(content)), &result); err != nil || strings.TrimSpace(result.Comment) == "" {
+		return "", fmt.Errorf("模型未返回有效的回复 JSON，请检查系统 Prompt")
+	}
+	return strings.TrimSpace(result.Comment), nil
+}
+
+func projectAgentTools() []chatTool {
+	makeTool := func(name, description string, properties map[string]any, required []string) chatTool {
+		tool := chatTool{Type: "function"}
+		tool.Function.Name = name
+		tool.Function.Description = description
+		tool.Function.Parameters = map[string]any{"type": "object", "properties": properties, "required": required}
+		return tool
+	}
+	pathProperty := map[string]any{"type": "string", "description": "当前项目根目录内的相对路径，不能包含 .."}
+	return []chatTool{
+		makeTool("project_list_files", "列出当前项目的完整文件树、文件大小与最近修改者。", map[string]any{}, nil),
+		makeTool("project_read_file", "读取当前项目中的文件内容。", map[string]any{"path": pathProperty}, []string{"path"}),
+		makeTool("project_write_file", "新建或完整覆盖当前项目中的文件，会自动创建上级文件夹。用于用户明确要求的文档或文件修改。", map[string]any{"path": pathProperty, "content": map[string]any{"type": "string", "description": "文件的完整新内容"}}, []string{"path", "content"}),
+		makeTool("project_create_folder", "在当前项目中新建文件夹，会自动创建上级目录。", map[string]any{"path": pathProperty}, []string{"path"}),
+		makeTool("project_delete_path", "删除当前项目中的文件或文件夹；删除文件夹会包含其全部子路径。仅在用户明确要求删除时使用。", map[string]any{"path": pathProperty}, []string{"path"}),
+	}
+}
+
+func executeProjectTool(s *Server, project Project, actor User, call chatToolCall) (string, error) {
+	if !s.canAccessProject(actor, project) {
+		return "", fmt.Errorf("当前用户无权操作该项目仓库")
+	}
+	var arguments map[string]any
+	if err := json.Unmarshal([]byte(call.Function.Arguments), &arguments); err != nil {
+		return "", fmt.Errorf("AI 返回了无效的文件工具参数")
+	}
+	agentActor := "AI 助手（" + actor.Name + " 触发）"
+	if call.Function.Name == "project_list_files" {
+		if err := s.ensureProjectRepository(project); err != nil {
+			return "", err
+		}
+		items, err := s.repositoryFiles(project.ID)
+		if err != nil {
+			return "", err
+		}
+		encoded, _ := json.Marshal(items)
+		return string(encoded), nil
+	}
+	rawPath, _ := arguments["path"].(string)
+	if call.Function.Name == "project_read_file" {
+		if err := s.ensureProjectRepository(project); err != nil {
+			return "", err
+		}
+		item, err := s.repositoryFileByPath(project.ID, rawPath)
+		if err != nil {
+			return "", fmt.Errorf("读取项目文件失败：%w", err)
+		}
+		if item.Type != "file" {
+			return "", fmt.Errorf("%s 是文件夹", item.Path)
+		}
+		return item.Content, nil
+	}
+	switch call.Function.Name {
+	case "project_write_file":
+		content, _ := arguments["content"].(string)
+		item, err := s.writeRepositoryPath(project, agentActor, rawPath, content, "file")
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已写入 %s（%d 字节），操作已审计。", item.Path, item.Size), nil
+	case "project_create_folder":
+		item, err := s.writeRepositoryPath(project, agentActor, rawPath, "", "directory")
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已创建文件夹 %s，操作已审计。", item.Path), nil
+	case "project_delete_path":
+		if err := s.deleteRepositoryPath(project, agentActor, rawPath); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已删除 %s，操作已审计。", rawPath), nil
+	default:
+		return "", fmt.Errorf("不支持的项目工具：%s", call.Function.Name)
+	}
+}
+
+func anySearchTools() []chatTool {
+	search := chatTool{Type: "function"}
+	search.Function.Name = "anysearch_search"
+	search.Function.Description = "使用 AnySearch 搜索实时网页、文档和资料。需要项目外部信息、最新资料或来源时调用。"
+	search.Function.Parameters = map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query":       map[string]any{"type": "string", "description": "单一意图的自然语言检索词"},
+			"max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
+		},
+		"required": []string{"query"},
+	}
+	extract := chatTool{Type: "function"}
+	extract.Function.Name = "anysearch_extract"
+	extract.Function.Description = "使用 AnySearch 读取指定网页正文，用于核实搜索结果或获取可引用的完整资料。"
+	extract.Function.Parameters = map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"url": map[string]any{"type": "string", "description": "HTTP 或 HTTPS 网页地址"},
+		},
+		"required": []string{"url"},
+	}
+	return []chatTool{search, extract}
+}
+
+func executeAnySearchTool(client *anySearchClient, call chatToolCall) (string, error) {
+	if client == nil {
+		return "", fmt.Errorf("AnySearch 未配置")
+	}
+	var arguments map[string]any
+	if err := json.Unmarshal([]byte(call.Function.Arguments), &arguments); err != nil {
+		return "", fmt.Errorf("AI 返回了无效的搜索参数")
+	}
+	switch call.Function.Name {
+	case "anysearch_search":
+		query, _ := arguments["query"].(string)
+		if strings.TrimSpace(query) == "" {
+			return "", fmt.Errorf("搜索关键词不能为空")
+		}
+		maxResults := 5
+		if value, ok := arguments["max_results"].(float64); ok {
+			maxResults = max(1, min(10, int(value)))
+		}
+		return client.callTool(context.Background(), "search", map[string]any{"query": strings.TrimSpace(query), "max_results": maxResults})
+	case "anysearch_extract":
+		value, _ := arguments["url"].(string)
+		parsed, err := url.Parse(value)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return "", fmt.Errorf("网页地址无效")
+		}
+		return client.callTool(context.Background(), "extract", map[string]any{"url": value})
+	default:
+		return "", fmt.Errorf("不支持的 Agent 工具：%s", call.Function.Name)
+	}
 }
 
 func (s *Server) requestAnalysis(project Project) (aiAnalysis, error) {
@@ -233,6 +517,7 @@ func (s *Server) generateDocumentForProject(projectID string, force bool) (Docum
 	_, _ = s.db.Exec("UPDATE projects SET updated_at=? WHERE id=?", "刚刚", projectID)
 	s.addNotification("项目文档已更新", fmt.Sprintf("%s · %s", project.Title, version.Label), "document", false, projectID)
 	s.audit("AI 助手", "document.generate", projectID, version.Label+" · "+version.ChangeSummary)
+	_, _ = s.writeRepositoryPath(project, "AI 助手", "docs/ARCHITECTURE.md", document.Content, "file")
 	_ = s.sendProjectDocumentWebhook(project, version)
 	return version, true, nil
 }
@@ -281,17 +566,29 @@ func (s *Server) requestDocument(project Project, oldContent string, comments []
 }
 
 func (s *Server) chatCompletion(config AIConfig, prompt string) (string, error) {
-	if err := validateAIConnection(config); err != nil {
+	result, err := s.chatCompletionWithTools(config, []chatMessage{
+		{Role: "system", Content: coalesce(config.SystemPrompt, defaultSystemPrompt)},
+		{Role: "user", Content: prompt},
+	}, nil)
+	if err != nil {
 		return "", err
 	}
+	return result.Content, nil
+}
+
+func (s *Server) chatCompletionWithTools(config AIConfig, messages []chatMessage, tools []chatTool) (chatCompletionResult, error) {
+	if err := validateAIConnection(config); err != nil {
+		return chatCompletionResult{}, err
+	}
 	payload := map[string]any{
-		"model": config.Model,
-		"messages": []map[string]string{
-			{"role": "system", "content": coalesce(config.SystemPrompt, defaultSystemPrompt)},
-			{"role": "user", "content": prompt},
-		},
+		"model":       config.Model,
+		"messages":    messages,
 		"temperature": config.Temperature,
 		"max_tokens":  config.MaxTokens,
+	}
+	if len(tools) > 0 {
+		payload["tools"] = tools
+		payload["tool_choice"] = "auto"
 	}
 	body, _ := json.Marshal(payload)
 	endpoint := strings.TrimRight(config.BaseURL, "/")
@@ -306,13 +603,13 @@ func (s *Server) chatCompletion(config AIConfig, prompt string) (string, error) 
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return chatCompletionResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+config.APIKey)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("无法连接 AI 服务：%w", err)
+		return chatCompletionResult{}, fmt.Errorf("无法连接 AI 服务：%w", err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
@@ -330,33 +627,41 @@ func (s *Server) chatCompletion(config AIConfig, prompt string) (string, error) 
 		if len(message) > 500 {
 			message = message[:500]
 		}
-		return "", fmt.Errorf("AI API 返回 HTTP %d：%s", resp.StatusCode, message)
+		return chatCompletionResult{}, fmt.Errorf("AI API 返回 HTTP %d：%s", resp.StatusCode, message)
 	}
 	var result struct {
 		Choices []struct {
 			Message struct {
-				Content json.RawMessage `json:"content"`
+				Content   json.RawMessage `json:"content"`
+				ToolCalls []chatToolCall  `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil || len(result.Choices) == 0 {
-		return "", fmt.Errorf("AI 服务返回了无法识别的响应")
+		return chatCompletionResult{}, fmt.Errorf("AI 服务返回了无法识别的响应")
 	}
+	message := result.Choices[0].Message
+	content := decodeAIContent(message.Content)
+	if strings.TrimSpace(content) == "" && len(message.ToolCalls) == 0 {
+		return chatCompletionResult{}, fmt.Errorf("AI 服务返回了空内容")
+	}
+	return chatCompletionResult{Content: content, ToolCalls: message.ToolCalls}, nil
+}
+
+func decodeAIContent(raw json.RawMessage) string {
 	var content string
-	if err := json.Unmarshal(result.Choices[0].Message.Content, &content); err != nil {
-		var parts []struct {
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(result.Choices[0].Message.Content, &parts) == nil {
-			for _, part := range parts {
-				content += part.Text
-			}
+	if err := json.Unmarshal(raw, &content); err == nil {
+		return content
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		for _, part := range parts {
+			content += part.Text
 		}
 	}
-	if strings.TrimSpace(content) == "" {
-		return "", fmt.Errorf("AI 服务返回了空内容")
-	}
-	return content, nil
+	return content
 }
 
 func (s *Server) listAIModels(config AIConfig) ([]string, error) {

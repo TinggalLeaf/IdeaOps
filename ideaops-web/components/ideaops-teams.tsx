@@ -152,9 +152,14 @@ export function TeamCenter({
 
   const canManage = detail?.role === "owner" || detail?.role === "admin";
   const eventOptions = [
-    ["new_idea", "AI 分析"],
-    ["document_update", "文档更新"],
-    ["status_change", "状态变更"],
+    ["new_idea", "新建项目"],
+    ["status_change", "全部状态变更"],
+    ["comment_create", "新评论"],
+    ["ai_analysis", "智能分析完成"],
+    ["ai_score", "AI 评分变更"],
+    ["ai_reply", "AI 评论回复"],
+    ["document_update", "文档版本更新"],
+    ["repo_update", "项目文件变更"],
   ];
 
   return (

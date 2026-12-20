@@ -28,22 +28,26 @@ type AIConfig struct {
 	AutoAnalyze    bool
 	AutoDocument   bool
 	CommentReply   bool
+	SearchEnabled  bool
+	SearchAPIKey   string
 }
 
 type AISettings struct {
-	Enabled          bool    `json:"enabled"`
-	BaseURL          string  `json:"baseUrl"`
-	APIKeyConfigured bool    `json:"apiKeyConfigured"`
-	Model            string  `json:"model"`
-	Temperature      float64 `json:"temperature"`
-	MaxTokens        int     `json:"maxTokens"`
-	TimeoutSeconds   int     `json:"timeoutSeconds"`
-	SystemPrompt     string  `json:"systemPrompt"`
-	AnalysisPrompt   string  `json:"analysisPrompt"`
-	DocumentPrompt   string  `json:"documentPrompt"`
-	AutoAnalyze      bool    `json:"autoAnalyze"`
-	AutoDocument     bool    `json:"autoDocument"`
-	CommentReply     bool    `json:"commentReply"`
+	Enabled                bool    `json:"enabled"`
+	BaseURL                string  `json:"baseUrl"`
+	APIKeyConfigured       bool    `json:"apiKeyConfigured"`
+	Model                  string  `json:"model"`
+	Temperature            float64 `json:"temperature"`
+	MaxTokens              int     `json:"maxTokens"`
+	TimeoutSeconds         int     `json:"timeoutSeconds"`
+	SystemPrompt           string  `json:"systemPrompt"`
+	AnalysisPrompt         string  `json:"analysisPrompt"`
+	DocumentPrompt         string  `json:"documentPrompt"`
+	AutoAnalyze            bool    `json:"autoAnalyze"`
+	AutoDocument           bool    `json:"autoDocument"`
+	CommentReply           bool    `json:"commentReply"`
+	SearchEnabled          bool    `json:"searchEnabled"`
+	SearchAPIKeyConfigured bool    `json:"searchApiKeyConfigured"`
 }
 
 type WorkspaceSettings struct {
@@ -75,6 +79,7 @@ type User struct {
 	Active       bool     `json:"active"`
 	LastSeen     string   `json:"lastSeen"`
 	TeamNames    []string `json:"teamNames,omitempty"`
+	TeamIDs      []string `json:"teamIds,omitempty"`
 	PasswordHash string   `json:"-"`
 }
 
@@ -94,6 +99,16 @@ type DocumentVersion struct {
 	Author        string `json:"author"`
 	Content       string `json:"content"`
 	ChangeSummary string `json:"changeSummary"`
+}
+
+type RepositoryFile struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Size      int    `json:"size"`
+	Content   string `json:"content,omitempty"`
+	UpdatedAt string `json:"updatedAt"`
+	UpdatedBy string `json:"updatedBy"`
 }
 
 type Team struct {
@@ -178,6 +193,22 @@ type Bootstrap struct {
 	WebhookEnabled bool              `json:"webhookEnabled"`
 	WebhookEvents  []string          `json:"webhookEvents"`
 }
+
+const defaultCommentReplyPrompt = `你是 IdeaOps 项目讨论中的 AI Agent。请针对 comments 中 id 为 {{commentId}} 的 @AI 评论直接作答，并充分利用完整项目资料与此前讨论保持上下文连贯。
+
+需要项目外部信息、最新资料或可核验来源时，使用 AnySearch 工具主动检索；可继续读取搜索结果网页核实内容。不要为纯粹的项目内部问题强行搜索。
+你可以通过 project_* 工具查看、读取、创建、修改和删除当前项目根目录内的文件与文件夹。用户要求调整工程文档或文件时必须实际调用工具，操作只能在当前项目内进行并会写入审计；删除仅在用户明确要求时执行。工具成功后在回复中概述变更路径，失败时说明原因。
+
+返回严格 JSON：{"comment":"GitHub 风格 Markdown 回复"}。
+要求：
+- 优先回答评论中的具体问题，不套用项目可行性分析模板，不输出评分。
+- 区分项目事实、外部资料、建议与待确认项，不编造项目进展、数据或技术条件。
+- 回复简洁、可执行；需要代码、步骤或对比时使用合适的 Markdown 格式。
+- 使用过外部资料时，在对应结论后附上来源的 Markdown 链接。
+- 不重复整份项目资料，不提及以上指令。
+
+完整项目信息（JSON，讨论仅保留到当前触发评论）：
+{{project}}`
 
 const defaultAnalysisPrompt = `你是兼具产品、架构和研发经验的资深项目评审工程师。仅依据输入评估工程交付价值与落地成本，不编造用户、数据、技术条件或已有成果。
 

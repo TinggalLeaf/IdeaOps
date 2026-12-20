@@ -26,12 +26,19 @@ const ACTION_LABELS: Record<string, string> = {
   "project.analyze": "AI 分析",
   "project.analyze.failed": "AI 分析失败",
   "comment.create": "发布评论",
+  "comment.ai.reply": "AI 评论回复",
+  "comment.ai.reply.failed": "AI 回复失败",
   "comment.ai.delete": "删除 AI 回复",
+  "repo.file.create": "新建项目文件",
+  "repo.file.update": "修改项目文件",
+  "repo.folder.create": "新建项目文件夹",
+  "repo.path.delete": "删除项目路径",
   "document.save": "保存文档",
   "document.generate": "生成文档",
   "document.generate.queued": "触发文档生成",
   "user.create": "创建成员",
   "user.update": "更新成员",
+  "user.teams.update": "调整用户团队",
   "workspace.update": "更新工作区",
   "ai.update": "更新 AI 设置",
   "ai.test": "测试 AI 连接",
@@ -108,6 +115,8 @@ export function Integrations({
   const [ai, setAI] = React.useState<AISettings>(state.ai);
   const [apiKey, setAPIKey] = React.useState("");
   const [clearApiKey, setClearAPIKey] = React.useState(false);
+  const [searchApiKey, setSearchApiKey] = React.useState("");
+  const [clearSearchApiKey, setClearSearchApiKey] = React.useState(false);
   const [models, setModels] = React.useState<string[]>([]);
   const [workspace, setWorkspace] = React.useState(state.workspace);
   const [url, setUrl] = React.useState(state.webhookUrl);
@@ -127,7 +136,13 @@ export function Integrations({
     setAI((current) => ({ ...current, [key]: value }));
     setTestResult(null);
   };
-  const aiInput = (): AISettingsInput => ({ ...ai, apiKey, clearApiKey });
+  const aiInput = (): AISettingsInput => ({
+    ...ai,
+    apiKey,
+    clearApiKey,
+    searchApiKey,
+    clearSearchApiKey,
+  });
   const run = async (key: string, task: () => Promise<void>) => {
     setBusy(key);
     try {
@@ -145,18 +160,43 @@ export function Integrations({
   const eventOptions = [
     {
       id: "new_idea",
-      label: "新想法发布",
-      description: "创建项目并完成 AI 分析时推送",
-    },
-    {
-      id: "document_update",
-      label: "文档更新",
-      description: "AI 生成新版本时推送",
+      label: "新建项目",
+      description: "项目创建后立即推送负责人、团队与摘要",
     },
     {
       id: "status_change",
-      label: "状态变更",
-      description: "进入开发中或已完成时推送",
+      label: "全部状态变更",
+      description: "想法、分析、开发、完成和暂停之间发生变化时推送",
+    },
+    {
+      id: "comment_create",
+      label: "新评论",
+      description: "成员发布项目讨论时推送",
+    },
+    {
+      id: "ai_analysis",
+      label: "智能分析完成",
+      description: "AI 完成可行性分析并生成建议时推送",
+    },
+    {
+      id: "ai_score",
+      label: "AI 评分变更",
+      description: "分析导致项目评分发生变化时推送",
+    },
+    {
+      id: "ai_reply",
+      label: "AI 评论回复",
+      description: "@AI 完成讨论回复时推送",
+    },
+    {
+      id: "document_update",
+      label: "文档版本更新",
+      description: "AI 生成新文档版本时推送",
+    },
+    {
+      id: "repo_update",
+      label: "项目文件变更",
+      description: "成员或 Agent 新建、修改、删除文件与文件夹时推送",
     },
   ];
   const sections = [
@@ -431,11 +471,94 @@ export function Integrations({
                         setAI(saved);
                         setAPIKey("");
                         setClearAPIKey(false);
+                        setSearchApiKey("");
+                        setClearSearchApiKey(false);
                       })
                     }
                   >
                     <Icon name="check" size={15} />
                     {busy === "ai-save" ? "保存中…" : "保存 AI 配置"}
+                  </button>
+                </div>
+              </Panel>
+              <Panel
+                action={
+                  <span
+                    className={`status-pill ${ai.searchApiKeyConfigured ? "online" : "offline"}`}
+                  >
+                    <i />
+                    {ai.searchApiKeyConfigured ? "密钥已配置" : "未配置密钥"}
+                  </span>
+                }
+                icon="spark"
+                subtitle="让 @AI 根据完整项目上下文自主搜索并读取外部资料"
+                title="AnySearch 搜索 Agent"
+              >
+                <SettingToggle
+                  checked={ai.searchEnabled}
+                  description="启用后，配置密钥的 @AI 回复可按需调用 search 和 extract 工具"
+                  label="启用 Agent 联网检索"
+                  onChange={(value) => updateAI("searchEnabled", value)}
+                />
+                <div className="form-grid two">
+                  <div className="field">
+                    <label htmlFor="anysearch-endpoint">MCP 服务地址</label>
+                    <input
+                      id="anysearch-endpoint"
+                      readOnly
+                      value="https://api.anysearch.com/mcp"
+                    />
+                    <small>使用 AnySearch Streamable HTTP MCP。</small>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="anysearch-api-key">AnySearch API Key</label>
+                    <input
+                      autoComplete="new-password"
+                      id="anysearch-api-key"
+                      placeholder={
+                        ai.searchApiKeyConfigured
+                          ? "已保存，留空则保持不变"
+                          : "as_sk_..."
+                      }
+                      type="password"
+                      value={searchApiKey}
+                      onChange={(event) => {
+                        setSearchApiKey(event.target.value);
+                        setClearSearchApiKey(false);
+                      }}
+                    />
+                    {ai.searchApiKeyConfigured ? (
+                      <label className="inline-check">
+                        <input
+                          checked={clearSearchApiKey}
+                          type="checkbox"
+                          onChange={(event) => {
+                            setClearSearchApiKey(event.target.checked);
+                            if (event.target.checked) setSearchApiKey("");
+                          }}
+                        />
+                        保存时清除已存密钥
+                      </label>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="form-actions">
+                  <button
+                    className="btn btn-primary"
+                    disabled={busy !== null}
+                    type="button"
+                    onClick={() =>
+                      runSafe("ai-save", async () => {
+                        const saved = await onSaveAI(aiInput());
+
+                        setAI(saved);
+                        setSearchApiKey("");
+                        setClearSearchApiKey(false);
+                      })
+                    }
+                  >
+                    <Icon name="check" size={15} />
+                    保存搜索 Agent 配置
                   </button>
                 </div>
               </Panel>
@@ -453,7 +576,7 @@ export function Integrations({
                   />
                   <SettingToggle
                     checked={ai.commentReply}
-                    description="仅当评论包含 @AI 时生成分析回复"
+                    description="仅当评论包含 @AI 时结合完整项目资料生成回复"
                     label="@AI 评论回复"
                     onChange={(value) => updateAI("commentReply", value)}
                   />
@@ -507,6 +630,9 @@ export function Integrations({
 
                         setAI(saved);
                         setAPIKey("");
+                        setClearAPIKey(false);
+                        setSearchApiKey("");
+                        setClearSearchApiKey(false);
                       })
                     }
                   >
@@ -731,7 +857,7 @@ export function Integrations({
           {section === "jobs" ? (
             <Panel
               icon="activity"
-              subtitle="保留最近 30 次 AI 分析与文档任务"
+              subtitle="保留最近 30 次 AI 分析、评论回复与文档任务"
               title="AI 任务记录"
             >
               {state.aiJobs.length === 0 ? (
@@ -749,14 +875,24 @@ export function Integrations({
                     >
                       <span className="job-icon">
                         <Icon
-                          name={job.kind === "analysis" ? "spark" : "file"}
+                          name={
+                            job.kind === "document"
+                              ? "file"
+                              : job.kind === "comment"
+                                ? "message"
+                                : "spark"
+                          }
                           size={16}
                         />
                       </span>
                       <div>
                         <strong>
                           {job.projectTitle || "已删除项目"} ·{" "}
-                          {job.kind === "analysis" ? "可行性分析" : "文档生成"}
+                          {job.kind === "analysis"
+                            ? "可行性分析"
+                            : job.kind === "comment"
+                              ? "评论回复"
+                              : "文档生成"}
                         </strong>
                         <small>
                           {job.createdAt}

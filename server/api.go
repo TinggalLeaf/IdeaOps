@@ -120,6 +120,14 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if len(parts) == 4 && parts[3] == "files" {
+		s.repositoryRoute(w, r, project, false)
+		return
+	}
+	if len(parts) == 5 && parts[3] == "files" && parts[4] == "content" {
+		s.repositoryRoute(w, r, project, true)
+		return
+	}
 	if len(parts) == 4 && r.Method == http.MethodPost {
 		switch parts[3] {
 		case "comments":
@@ -210,6 +218,9 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.db.Exec("INSERT OR IGNORE INTO project_members(project_id,user_name) VALUES(?,?)", id, member)
 	}
 	s.audit(current.Name, "project.create", id, input.Title)
+	createdProject, _ := s.projectByID(id)
+	_ = s.ensureProjectRepository(createdProject)
+	_ = s.sendProjectCreatedWebhook(createdProject)
 	jobID := ""
 	if aiStatus == "queued" {
 		s.addNotification("新想法已创建", input.Title+" · AI 正在分析", "status", true, id)
@@ -233,6 +244,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 		writeError(w, http.StatusForbidden, "只能编辑自己参与的项目")
 		return
 	}
+	previousStatus := project.Status
 	var input struct {
 		Status      *string   `json:"status"`
 		Title       *string   `json:"title"`
@@ -294,13 +306,9 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 	}
 	current, _ := s.currentUser(r)
 	s.audit(current.Name, "project.update", id, project.Title)
-	if input.Status != nil && (*input.Status == "doing" || *input.Status == "done") {
-		label := "开发中"
-		if *input.Status == "done" {
-			label = "已完成"
-		}
+	if input.Status != nil && previousStatus != project.Status {
+		label := projectStatusLabel(project.Status)
 		s.addNotification("项目状态已更新", project.Title+" · "+label, "status", false, id)
-		project.Status = *input.Status
 		_ = s.sendProjectStatusWebhook(project, label)
 	}
 	writeJSON(w, http.StatusOK, project)
@@ -324,7 +332,7 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, id string
 	}
 	defer tx.Rollback()
 	for _, query := range []string{
-		"DELETE FROM comments WHERE project_id=?", "DELETE FROM document_versions WHERE project_id=?",
+		"DELETE FROM comments WHERE project_id=?", "DELETE FROM document_versions WHERE project_id=?", "DELETE FROM project_files WHERE project_id=?",
 		"DELETE FROM project_members WHERE project_id=?", "DELETE FROM ai_jobs WHERE project_id=?",
 		"DELETE FROM projects WHERE id=?",
 	} {
@@ -363,6 +371,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 	}
 	_, _ = s.db.Exec("UPDATE projects SET updated_at=? WHERE id=?", "刚刚", id)
 	s.audit(current.Name, "comment.create", id, project.Title)
+	_ = s.sendProjectCommentWebhook(project, Comment{ID: commentID, Author: current.Name, Body: strings.TrimSpace(input.Body)})
 	if strings.Contains(input.Body, "@") {
 		s.addNotification("有人在项目里提到了你", project.Title+" · "+current.Name, "mention", false, id)
 	}
@@ -373,12 +382,12 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 	jobID := ""
 	if s.aiReady() && s.aiConfig().CommentReply && strings.Contains(strings.ToLower(input.Body), "@ai") {
 		aiStatus = "queued"
-		jobID, err = s.queueAIJob(id, "analysis")
+		jobID, err = s.queueAIJob(id, "comment")
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		go s.runAnalysisJob(jobID, id, "comment")
+		go s.runCommentReplyJob(jobID, id, commentID, current)
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": commentID, "aiStatus": aiStatus, "jobId": jobID})
 }
@@ -544,12 +553,78 @@ func (s *Server) listUsers(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, users)
 }
 
+func (s *Server) replaceUserTeams(actor User, target User, teamIDs []string, defaultRole string) error {
+	if defaultRole != "member" && defaultRole != "owner" {
+		return fmt.Errorf("无效的团队角色")
+	}
+	unique := make([]string, 0, len(teamIDs))
+	seen := map[string]bool{}
+	for _, teamID := range teamIDs {
+		teamID = strings.TrimSpace(teamID)
+		if teamID == "" || seen[teamID] {
+			continue
+		}
+		if _, err := s.teamByID(teamID); err != nil {
+			return fmt.Errorf("所选团队不存在或已停用")
+		}
+		seen[teamID] = true
+		unique = append(unique, teamID)
+	}
+	existingRoles := map[string]string{}
+	rows, err := s.db.Query("SELECT team_id,role FROM team_members WHERE user_id=?", target.ID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var teamID, role string
+		if err := rows.Scan(&teamID, &role); err != nil {
+			rows.Close()
+			return err
+		}
+		existingRoles[teamID] = role
+	}
+	rows.Close()
+	for teamID, role := range existingRoles {
+		if seen[teamID] || role != "owner" {
+			continue
+		}
+		var owners int
+		_ = s.db.QueryRow("SELECT COUNT(*) FROM team_members WHERE team_id=? AND role='owner'", teamID).Scan(&owners)
+		if owners <= 1 {
+			return fmt.Errorf("团队必须至少保留一名负责人，不能移除该用户的负责人身份")
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM team_members WHERE user_id=?", target.ID); err != nil {
+		return err
+	}
+	for _, teamID := range unique {
+		role := existingRoles[teamID]
+		if role == "" {
+			role = defaultRole
+		}
+		if _, err := tx.Exec("INSERT INTO team_members(team_id,user_id,role,joined_at) VALUES(?,?,?,?)", teamID, target.ID, role, time.Now().Format("2006-01-02 15:04:05")); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.audit(actor.Name, "user.teams.update", target.ID, strings.Join(unique, ","))
+	return nil
+}
+
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name     string `json:"name"`
-		Email    string `json:"email"`
-		Role     string `json:"role"`
-		Password string `json:"password"`
+		Name     string   `json:"name"`
+		Email    string   `json:"email"`
+		Role     string   `json:"role"`
+		Password string   `json:"password"`
+		TeamIDs  []string `json:"teamIds"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -583,6 +658,14 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current, _ := s.currentUser(r)
+	if len(input.TeamIDs) > 0 {
+		target, _ := s.userByID(id)
+		if err := s.replaceUserTeams(current, target, input.TeamIDs, "member"); err != nil {
+			_, _ = s.db.Exec("DELETE FROM users WHERE id=?", id)
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	s.audit(current.Name, "user.create", id, input.Email)
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
 }
@@ -595,9 +678,11 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Active   *bool   `json:"active"`
-		Password *string `json:"password"`
-		Role     *string `json:"role"`
+		Active   *bool     `json:"active"`
+		Password *string   `json:"password"`
+		Role     *string   `json:"role"`
+		TeamIDs  *[]string `json:"teamIds"`
+		TeamRole string    `json:"teamRole"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -636,6 +721,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Role != nil {
 		_, _ = s.db.Exec("UPDATE users SET role=? WHERE id=?", *input.Role, id)
+	}
+	if input.TeamIDs != nil {
+		if err := s.replaceUserTeams(current, target, *input.TeamIDs, coalesce(input.TeamRole, "member")); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	s.audit(current.Name, "user.update", id, "更新成员权限")
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})

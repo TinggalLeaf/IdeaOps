@@ -37,6 +37,7 @@ export type User = {
   active: boolean;
   lastSeen: string;
   teamNames?: string[];
+  teamIds?: string[];
 };
 
 export type Comment = {
@@ -55,6 +56,16 @@ export type DocumentVersion = {
   author: string;
   content: string;
   changeSummary: string;
+};
+
+export type RepositoryFile = {
+  path: string;
+  name: string;
+  type: "file" | "directory";
+  size: number;
+  content?: string;
+  updatedAt: string;
+  updatedBy: string;
 };
 
 export type Project = {
@@ -119,18 +130,25 @@ export type AISettings = {
   autoAnalyze: boolean;
   autoDocument: boolean;
   commentReply: boolean;
+  searchEnabled: boolean;
+  searchApiKeyConfigured: boolean;
 };
 
-export type AISettingsInput = Omit<AISettings, "apiKeyConfigured"> & {
+export type AISettingsInput = Omit<
+  AISettings,
+  "apiKeyConfigured" | "searchApiKeyConfigured"
+> & {
   apiKey: string;
   clearApiKey: boolean;
+  searchApiKey: string;
+  clearSearchApiKey: boolean;
 };
 
 export type AIJob = {
   id: string;
   projectId: string;
   projectTitle: string;
-  kind: "analysis" | "document";
+  kind: "analysis" | "comment" | "document";
   status: "queued" | "running" | "succeeded" | "failed";
   error: string;
   createdAt: string;

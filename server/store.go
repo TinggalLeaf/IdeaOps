@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS project_members (project_id TEXT NOT NULL, user_name TEXT NOT NULL, PRIMARY KEY(project_id, user_name));
 CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, author TEXT NOT NULL, initials TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, is_ai INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS document_versions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, author TEXT NOT NULL, content TEXT NOT NULL, change_summary TEXT NOT NULL, source_comment_count INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS project_files (
+  project_id TEXT NOT NULL, path TEXT NOT NULL, type TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, updated_by TEXT NOT NULL,
+  PRIMARY KEY(project_id, path)
+);
 CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, title TEXT NOT NULL, detail TEXT NOT NULL, time TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, type TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -58,6 +63,7 @@ CREATE TABLE IF NOT EXISTS ai_jobs (
 CREATE INDEX IF NOT EXISTS idx_ai_jobs_project ON ai_jobs(project_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_comments_project ON comments(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_documents_project ON document_versions(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_project_files_project ON project_files(project_id, path);
 `)
 	if err != nil {
 		return err
@@ -209,6 +215,8 @@ func (s *Server) ensureDefaultSettings() error {
 		"ai_auto_analyze":             envOr("AI_AUTO_ANALYZE", "0"),
 		"ai_auto_document":            envOr("AI_AUTO_DOCUMENT", "0"),
 		"ai_comment_reply":            envOr("AI_COMMENT_REPLY", "1"),
+		"ai_search_enabled":           envOr("ANYSEARCH_ENABLED", "1"),
+		"anysearch_api_key":           os.Getenv("ANYSEARCH_API_KEY"),
 	}
 	for key, value := range values {
 		if _, err := s.db.Exec("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", key, value); err != nil {
@@ -376,18 +384,20 @@ func (s *Server) users() ([]User, error) {
 	}
 	rows.Close()
 	for index := range items {
-		teamRows, err := s.db.Query("SELECT name FROM teams t JOIN team_members tm ON tm.team_id=t.id WHERE tm.user_id=? AND t.active=1 ORDER BY t.rowid", items[index].ID)
+		teamRows, err := s.db.Query("SELECT t.id,t.name FROM teams t JOIN team_members tm ON tm.team_id=t.id WHERE tm.user_id=? AND t.active=1 ORDER BY t.rowid", items[index].ID)
 		if err != nil {
 			return nil, err
 		}
 		items[index].TeamNames = []string{}
+		items[index].TeamIDs = []string{}
 		for teamRows.Next() {
-			var name string
-			if err := teamRows.Scan(&name); err != nil {
+			var id, name string
+			if err := teamRows.Scan(&id, &name); err != nil {
 				teamRows.Close()
 				return nil, err
 			}
 			items[index].TeamNames = append(items[index].TeamNames, name)
+			items[index].TeamIDs = append(items[index].TeamIDs, id)
 		}
 		teamRows.Close()
 	}

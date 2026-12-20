@@ -6,6 +6,7 @@ import type {
   DocumentVersion,
   Project,
   ProjectStatus,
+  RepositoryFile,
   Team,
   TeamDetail,
   User,
@@ -123,6 +124,41 @@ export const api = {
 
   deleteProject(id: string) {
     return request<void>(`/projects/${id}`, { method: "DELETE" });
+  },
+
+  listProjectFiles(projectId: string) {
+    return request<RepositoryFile[]>(`/projects/${projectId}/files`);
+  },
+
+  getProjectFile(projectId: string, path: string) {
+    return request<RepositoryFile>(
+      `/projects/${projectId}/files/content?path=${encodeURIComponent(path)}`,
+    );
+  },
+
+  saveProjectFile(projectId: string, path: string, content: string) {
+    return request<RepositoryFile>(
+      `/projects/${projectId}/files/content`,
+      { method: "PUT", body: JSON.stringify({ path, content }) },
+    );
+  },
+
+  createProjectPath(
+    projectId: string,
+    path: string,
+    type: RepositoryFile["type"],
+  ) {
+    return request<RepositoryFile>(`/projects/${projectId}/files`, {
+      method: "POST",
+      body: JSON.stringify({ path, type, content: "" }),
+    });
+  },
+
+  deleteProjectPath(projectId: string, path: string) {
+    return request<void>(
+      `/projects/${projectId}/files/content?path=${encodeURIComponent(path)}`,
+      { method: "DELETE" },
+    );
   },
 
   deleteAIComment(projectId: string, commentId: string) {
@@ -273,6 +309,7 @@ export const api = {
     email: string;
     password: string;
     role: UserRole;
+    teamIds?: string[];
   }) {
     return request<{ id: string }>("/admin/users", {
       method: "POST",
@@ -282,7 +319,13 @@ export const api = {
 
   updateUser(
     id: string,
-    input: { active?: boolean; password?: string; role?: string },
+    input: {
+      active?: boolean;
+      password?: string;
+      role?: string;
+      teamIds?: string[];
+      teamRole?: "owner" | "member";
+    },
   ) {
     return request<{ updated: boolean }>(`/admin/users/${id}`, {
       method: "PATCH",

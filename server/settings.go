@@ -8,20 +8,23 @@ import (
 )
 
 type aiSettingsInput struct {
-	Enabled        bool    `json:"enabled"`
-	BaseURL        string  `json:"baseUrl"`
-	APIKey         string  `json:"apiKey"`
-	ClearAPIKey    bool    `json:"clearApiKey"`
-	Model          string  `json:"model"`
-	Temperature    float64 `json:"temperature"`
-	MaxTokens      int     `json:"maxTokens"`
-	TimeoutSeconds int     `json:"timeoutSeconds"`
-	SystemPrompt   string  `json:"systemPrompt"`
-	AnalysisPrompt string  `json:"analysisPrompt"`
-	DocumentPrompt string  `json:"documentPrompt"`
-	AutoAnalyze    bool    `json:"autoAnalyze"`
-	AutoDocument   bool    `json:"autoDocument"`
-	CommentReply   bool    `json:"commentReply"`
+	Enabled           bool    `json:"enabled"`
+	BaseURL           string  `json:"baseUrl"`
+	APIKey            string  `json:"apiKey"`
+	ClearAPIKey       bool    `json:"clearApiKey"`
+	Model             string  `json:"model"`
+	Temperature       float64 `json:"temperature"`
+	MaxTokens         int     `json:"maxTokens"`
+	TimeoutSeconds    int     `json:"timeoutSeconds"`
+	SystemPrompt      string  `json:"systemPrompt"`
+	AnalysisPrompt    string  `json:"analysisPrompt"`
+	DocumentPrompt    string  `json:"documentPrompt"`
+	AutoAnalyze       bool    `json:"autoAnalyze"`
+	AutoDocument      bool    `json:"autoDocument"`
+	CommentReply      bool    `json:"commentReply"`
+	SearchEnabled     bool    `json:"searchEnabled"`
+	SearchAPIKey      string  `json:"searchApiKey"`
+	ClearSearchAPIKey bool    `json:"clearSearchApiKey"`
 }
 
 func (s *Server) workspaceSettings() WorkspaceSettings {
@@ -100,6 +103,12 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 		apiKey = strings.TrimSpace(input.APIKey)
 	}
 	input.APIKey = apiKey
+	searchAPIKey := s.setting("anysearch_api_key")
+	if input.ClearSearchAPIKey {
+		searchAPIKey = ""
+	} else if input.SearchAPIKey != "" {
+		searchAPIKey = strings.TrimSpace(input.SearchAPIKey)
+	}
 	if err := validateAISettings(input); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -111,13 +120,14 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 		"ai_system_prompt": input.SystemPrompt, "ai_analysis_prompt": input.AnalysisPrompt,
 		"ai_document_prompt": input.DocumentPrompt, "ai_auto_analyze": boolString(input.AutoAnalyze),
 		"ai_auto_document": boolString(input.AutoDocument), "ai_comment_reply": boolString(input.CommentReply),
+		"ai_search_enabled": boolString(input.SearchEnabled), "anysearch_api_key": searchAPIKey,
 	}
 	if err := s.putSettings(values); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	current, _ := s.currentUser(r)
-	s.audit(current.Name, "ai.update", "settings", "更新 AI 服务、参数与自动化设置")
+	s.audit(current.Name, "ai.update", "settings", "更新 AI 服务、搜索 Agent、参数与自动化设置")
 	writeJSON(w, http.StatusOK, publicAISettings(s.aiConfig()))
 }
 

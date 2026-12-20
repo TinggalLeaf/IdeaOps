@@ -17,6 +17,7 @@ import {
 } from "./ideaops-ui";
 import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
+import { RepositoryBrowser } from "./repository-browser";
 
 import { APIError, api } from "@/lib/api";
 import { projectCode } from "@/lib/format";
@@ -276,10 +277,31 @@ export function ProjectPage() {
               </span>
             </div>
             <h1>{project.title}</h1>
+            <p className="issue-summary">{project.summary}</p>
             <p>
               <strong>{project.owner}</strong> 创建的项目 · 最近更新{" "}
               {project.updatedAt}
             </p>
+            <div className="repository-project-meta">
+              <span>
+                <Icon name="branch" size={13} />
+                main
+              </span>
+              <span>
+                <Icon name="code" size={13} />
+                {project.teamName} / {projectCode(project.id)}
+              </span>
+              <span>
+                <Icon name="message" size={13} />
+                {project.comments.length} 条讨论
+              </span>
+              {project.tags.map((tag) => (
+                <span key={tag}>
+                  <Icon name="tag" size={12} />
+                  {tag}
+                </span>
+              ))}
+            </div>
           </div>
           <div className="issue-hero-actions">
             <button
@@ -313,19 +335,11 @@ export function ProjectPage() {
 
         <div className="issue-layout">
           <div className="issue-main">
-            <article className="issue-post issue-description">
-              <header className="issue-post-head">
-                <Avatar initials={project.ownerInitials} name={project.owner} />
-                <div>
-                  <strong>{project.owner}</strong>
-                  <span>项目创建者 · 项目说明</span>
-                </div>
-                <time>{project.updatedAt}</time>
-              </header>
-              <div className="issue-post-body">
-                <MarkdownView content={project.description} />
-              </div>
-            </article>
+            <RepositoryBrowser
+              canEdit={canEdit}
+              onChange={refresh}
+              project={project}
+            />
 
             <section className="issue-discussion">
               <div className="issue-section-head">
@@ -500,12 +514,12 @@ export function ProjectPage() {
               </div>
             </section>
             <section className="issue-side-section">
-              <h2>项目文档</h2>
+              <h2>工程仓库</h2>
               <p className="issue-doc-count">
-                {project.documentVersions.length} 个版本
-                {project.documentVersions[0]
-                  ? ` · 最新 ${project.documentVersions[0].label}`
-                  : ""}
+                README.md · docs/ARCHITECTURE.md
+              </p>
+              <p className="issue-doc-count">
+                在评论中要求 @AI 新建或修改文件，操作会写入审计。
               </p>
               <button
                 className="btn btn-outline btn-sm"
@@ -513,8 +527,8 @@ export function ProjectPage() {
                 type="button"
                 onClick={generateDocument}
               >
-                <Icon name="file" size={14} />
-                {busy === "document" ? "生成中…" : "生成文档"}
+                <Icon name="spark" size={14} />
+                {busy === "document" ? "生成中…" : "生成到 docs/"}
               </button>
             </section>
           </aside>

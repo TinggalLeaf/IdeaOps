@@ -409,7 +409,7 @@ export function IdeaOpsDashboard({
           )
           .finally(() => setAiLoading(null));
       } else {
-        notify("评论已发布；在评论中使用 @AI 可请求分析", "info");
+        notify("评论已发布；在评论中使用 @AI 可请求回复", "info");
       }
     } catch (error) {
       setAiLoading(null);
@@ -429,23 +429,6 @@ export function IdeaOpsDashboard({
       notify("AI 已生成新的项目文档");
     } catch (error) {
       notify(messageOf(error, "文档生成失败"), "error");
-      throw error;
-    }
-  };
-
-  const saveDocument = async (project: Project, content: string) => {
-    if (!content.trim()) return;
-    try {
-      const version = await api.saveDocument(
-        project.id,
-        content,
-        "手动编辑项目文档",
-      );
-
-      await refresh();
-      notify(`已保存新版本 · ${version.label}`);
-    } catch (error) {
-      notify(messageOf(error, "文档保存失败"), "error");
       throw error;
     }
   };
@@ -576,12 +559,6 @@ export function IdeaOpsDashboard({
     );
     setPasswordOpen(false);
     notify("密码已修改，其他会话已失效");
-  };
-
-  const uploadImage = async (file: File) => {
-    const result = await api.upload(file);
-
-    return result.url;
   };
 
   const navigate = (next: View) => {
@@ -741,9 +718,7 @@ export function IdeaOpsDashboard({
           onDelete={setDeleteTarget}
           onGenerate={generateDocument}
           onMove={moveProject}
-          onSaveDocument={saveDocument}
           onUpdate={saveProjectDetails}
-          onUpload={uploadImage}
         />
       ) : null}
       {isPasswordOpen ? (

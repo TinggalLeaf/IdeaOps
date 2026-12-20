@@ -115,7 +115,7 @@ func (s *Server) sendProjectAnalysisWebhook(project Project, analysis aiAnalysis
 	if comment == "" {
 		comment = "暂无补充建议"
 	}
-	content := fmt.Sprintf(`### IdeaOps · 新项目 AI 分析
+	content := fmt.Sprintf(`### IdeaOps · AI 智能分析完成
 **%s**
 > %s
 
@@ -124,7 +124,51 @@ func (s *Server) sendProjectAnalysisWebhook(project Project, analysis aiAnalysis
 
 **分析与建议**
 %s`, webhookEscape(project.Title), webhookEscape(project.Summary), scoreWebhookColor(analysis.Score), analysis.Score, webhookEscape(analysis.Label), comment)
+	return s.sendWebhookMarkdown("ai_analysis", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+}
+
+func (s *Server) sendProjectCreatedWebhook(project Project) error {
+	content := fmt.Sprintf(`### IdeaOps · 新项目创建
+**%s**
+> %s
+
+**负责人**：%s
+**所属团队**：%s`, webhookEscape(project.Title), webhookEscape(project.Summary), webhookEscape(project.Owner), webhookEscape(project.TeamName))
 	return s.sendWebhookMarkdown("new_idea", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+}
+
+func (s *Server) sendProjectScoreWebhook(project Project, previousScore int, analysis aiAnalysis) error {
+	content := fmt.Sprintf(`### IdeaOps · AI 评分变更
+**%s**
+
+<font color="%s">**%d → %d / 100**</font>
+> %s`, webhookEscape(project.Title), scoreWebhookColor(analysis.Score), previousScore, analysis.Score, webhookEscape(analysis.Label))
+	return s.sendWebhookMarkdown("ai_score", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+}
+
+func (s *Server) sendProjectCommentWebhook(project Project, comment Comment) error {
+	event := "comment_create"
+	title := "新评论"
+	if comment.IsAI {
+		event = "ai_reply"
+		title = "AI 回复"
+	}
+	content := fmt.Sprintf(`### IdeaOps · %s
+**%s**
+> %s
+
+%s`, title, webhookEscape(project.Title), webhookEscape(comment.Author), strings.TrimSpace(comment.Body))
+	return s.sendWebhookMarkdown(event, s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+}
+
+func (s *Server) sendRepositoryWebhook(project Project, actor, action, path string) error {
+	content := fmt.Sprintf(`### IdeaOps · 项目文件变更
+**%s**
+> %s
+
+**操作者**：%s
+`+"`%s`", webhookEscape(project.Title), webhookEscape(action), webhookEscape(actor), path)
+	return s.sendWebhookMarkdown("repo_update", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
 }
 
 func (s *Server) sendProjectDocumentWebhook(project Project, version DocumentVersion) error {
@@ -135,6 +179,12 @@ func (s *Server) sendProjectDocumentWebhook(project Project, version DocumentVer
 **本次变更**
 <font color="info">%s</font>`, webhookEscape(project.Title), webhookEscape(version.Label), strings.TrimSpace(version.ChangeSummary))
 	return s.sendWebhookMarkdown("document_update", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+}
+
+func projectStatusLabel(status string) string {
+	return map[string]string{
+		"idea": "想法", "analysis": "分析中", "doing": "开发中", "done": "已完成", "paused": "已暂停",
+	}[status]
 }
 
 func (s *Server) sendProjectStatusWebhook(project Project, label string) error {

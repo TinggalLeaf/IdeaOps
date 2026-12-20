@@ -62,9 +62,16 @@ const ACTION_LABEL: Record<string, string> = {
   "project.update": "更新项目",
   "project.delete": "删除项目",
   "comment.create": "发布评论",
+  "comment.ai.reply": "AI 评论回复",
+  "comment.ai.reply.failed": "AI 回复失败",
   "comment.ai.delete": "删除 AI 回复",
+  "repo.file.create": "新建项目文件",
+  "repo.file.update": "修改项目文件",
+  "repo.folder.create": "新建项目文件夹",
+  "repo.path.delete": "删除项目路径",
   "user.create": "创建用户",
   "user.update": "更新用户",
+  "user.teams.update": "调整用户团队",
   "user.delete": "删除用户",
 };
 
@@ -82,7 +89,7 @@ export function AdminPanel() {
   const [formPassword, setFormPassword] = React.useState("");
   const [formRole, setFormRole] = React.useState<UserRole>("guest");
   const [formActive, setFormActive] = React.useState(true);
-  const [formTeam, setFormTeam] = React.useState("");
+  const [formTeams, setFormTeams] = React.useState<string[]>([]);
   const [formTeamRole, setFormTeamRole] = React.useState<"member" | "owner">(
     "member",
   );
@@ -164,7 +171,7 @@ export function AdminPanel() {
     setFormPassword("");
     setFormRole(user?.role ?? "guest");
     setFormActive(user?.active ?? true);
-    setFormTeam(state?.teams[0]?.id ?? "");
+    setFormTeams(user?.teamIds ?? []);
     setFormTeamRole("member");
   };
 
@@ -177,6 +184,7 @@ export function AdminPanel() {
           email: formEmail,
           password: formPassword,
           role: formRole,
+          teamIds: formTeams,
         });
       } else if (operation === "edit" && selectedUser) {
         await api.updateUser(selectedUser.id, {
@@ -185,7 +193,10 @@ export function AdminPanel() {
           ...(formPassword ? { password: formPassword } : {}),
         });
       } else if (operation === "assign" && selectedUser) {
-        await api.addTeamMember(formTeam, selectedUser.email, formTeamRole);
+        await api.updateUser(selectedUser.id, {
+          teamIds: formTeams,
+          teamRole: formTeamRole,
+        });
       } else if (operation === "delete" && selectedUser) {
         await api.deleteUser(selectedUser.id);
       }
@@ -746,7 +757,7 @@ export function AdminPanel() {
                     : operation === "edit"
                       ? `编辑 ${selectedUser?.name}`
                       : operation === "assign"
-                        ? `分配 ${selectedUser?.name} 到团队`
+                        ? `管理 ${selectedUser?.name} 的团队`
                         : `删除 ${selectedUser?.name}`}
                 </h2>
                 <p>
@@ -801,6 +812,33 @@ export function AdminPanel() {
                   </select>
                 </label>
                 {operation === "create" ? (
+                  <fieldset className="member-picker admin-team-picker">
+                    <legend>初始团队（可多选）</legend>
+                    <p>新成员默认以团队成员身份加入，可稍后在团队管理中调整角色。</p>
+                    <div>
+                      {state.teams.map((team) => (
+                        <label key={team.id} className="member-option">
+                          <input
+                            checked={formTeams.includes(team.id)}
+                            type="checkbox"
+                            onChange={(event) =>
+                              setFormTeams((current) =>
+                                event.target.checked
+                                  ? [...current, team.id]
+                                  : current.filter((id) => id !== team.id),
+                              )
+                            }
+                          />
+                          <span>
+                            <strong>{team.name}</strong>
+                            <small>{team.memberCount} 名成员 · {team.projectCount} 个项目</small>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                ) : null}
+                {operation === "create" ? (
                   <label className="field">
                     <span>初始密码</span>
                     <input
@@ -843,22 +881,33 @@ export function AdminPanel() {
             ) : null}
             {operation === "assign" ? (
               <>
-                <label className="field">
-                  <span>目标团队</span>
-                  <select
-                    required
-                    value={formTeam}
-                    onChange={(event) => setFormTeam(event.target.value)}
-                  >
+                <fieldset className="member-picker admin-team-picker">
+                  <legend>所属团队（可多选）</legend>
+                  <p>保留已有团队角色；下方角色仅用于新加入的团队。取消勾选会移除团队关系。</p>
+                  <div>
                     {state.teams.map((team) => (
-                      <option key={team.id} value={team.id}>
-                        {team.name}
-                      </option>
+                      <label key={team.id} className="member-option">
+                        <input
+                          checked={formTeams.includes(team.id)}
+                          type="checkbox"
+                          onChange={(event) =>
+                            setFormTeams((current) =>
+                              event.target.checked
+                                ? [...current, team.id]
+                                : current.filter((id) => id !== team.id),
+                            )
+                          }
+                        />
+                        <span>
+                          <strong>{team.name}</strong>
+                          <small>{team.memberCount} 名成员 · {team.projectCount} 个项目</small>
+                        </span>
+                      </label>
                     ))}
-                  </select>
-                </label>
+                  </div>
+                </fieldset>
                 <label className="field">
-                  <span>团队角色</span>
+                  <span>新加入团队的角色</span>
                   <select
                     value={formTeamRole}
                     onChange={(event) =>
@@ -890,7 +939,6 @@ export function AdminPanel() {
                 }
                 disabled={
                   busy === "user" ||
-                  (operation === "assign" && !formTeam) ||
                   (operation === "create" && formPassword.length < 8)
                 }
                 type="submit"
