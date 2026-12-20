@@ -10,8 +10,10 @@ import { Avatar, Icon, Score } from "./ideaops-ui";
 import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
 import { RepositoryBrowser } from "./repository-browser";
+import { CommentHistoryModal } from "./comment-history";
 
 import { projectCode } from "@/lib/format";
+import { api } from "@/lib/api";
 
 type DrawerTab = "overview" | "discussion" | "docs" | "settings";
 const DRAWER_TABS: {
@@ -27,7 +29,12 @@ const DRAWER_TABS: {
 
 type ProjectUpdate = Pick<
   Project,
-  "title" | "summary" | "description" | "tags" | "members"
+  | "title"
+  | "summary"
+  | "description"
+  | "tags"
+  | "members"
+  | "documentIntervalMinutes"
 >;
 
 function ProjectEditForm({
@@ -53,6 +60,9 @@ function ProjectEditForm({
         const form = new FormData(event.currentTarget);
 
         try {
+          const documentInterval = String(
+            form.get("documentIntervalMinutes") ?? "",
+          ).trim();
           await onSave({
             title: String(form.get("title") ?? "").trim(),
             summary: String(form.get("summary") ?? "").trim(),
@@ -62,6 +72,9 @@ function ProjectEditForm({
               .map((tag) => tag.trim())
               .filter(Boolean),
             members: form.getAll("members").map(String),
+            documentIntervalMinutes: documentInterval
+              ? Number(documentInterval)
+              : null,
           });
         } finally {
           setBusy(false);
@@ -109,6 +122,19 @@ function ProjectEditForm({
             name="tags"
             placeholder="用逗号分隔"
           />
+        </div>
+        <div className="field span-2">
+          <label htmlFor="edit-document-interval">自动文档 Cron 间隔（分钟）</label>
+          <input
+            defaultValue={project.documentIntervalMinutes ?? ""}
+            id="edit-document-interval"
+            max="43200"
+            min="1"
+            name="documentIntervalMinutes"
+            placeholder="留空继承团队设置"
+            type="number"
+          />
+          <small>项目独立设置优先于团队；留空则使用团队的统一调度。</small>
         </div>
       </div>
       <fieldset className="member-picker">
@@ -212,6 +238,9 @@ export function ProjectDrawer({
   onGenerate,
   currentUserInitials,
   currentUserName,
+  currentUserID,
+  currentUserRole,
+  onRefresh,
   canEdit,
   canDelete,
   onDelete,
@@ -227,6 +256,9 @@ export function ProjectDrawer({
   onGenerate: (project: Project) => Promise<void>;
   currentUserInitials: string;
   currentUserName: string;
+  currentUserID: string;
+  currentUserRole: User["role"];
+  onRefresh: () => Promise<unknown>;
   canEdit: boolean;
   canDelete: boolean;
   onDelete: (project: Project) => void;
@@ -238,6 +270,11 @@ export function ProjectDrawer({
   const [comment, setComment] = React.useState("");
   const [replyTo, setReplyTo] = React.useState("");
   const [sending, setSending] = React.useState(false);
+  const [commentBusy, setCommentBusy] = React.useState("");
+  const [editingComment, setEditingComment] = React.useState("");
+  const [editBody, setEditBody] = React.useState("");
+  const [historyComment, setHistoryComment] = React.useState("");
+  const [confirmComment, setConfirmComment] = React.useState("");
   const [docBusy, setDocBusy] = React.useState(false);
   const aiComment = [...project.comments].reverse().find((item) => item.isAI);
   const visibleTabs = DRAWER_TABS.filter(
@@ -258,6 +295,29 @@ export function ProjectDrawer({
       await onComment(project.id, body, replyTo || undefined);
     } finally {
       setSending(false);
+    }
+  };
+
+  const saveEditedComment = async (commentID: string) => {
+    if (!editBody.trim()) return;
+    setCommentBusy(commentID);
+    try {
+      await api.updateComment(project.id, commentID, editBody.trim());
+      setEditingComment("");
+      await onRefresh();
+    } finally {
+      setCommentBusy("");
+    }
+  };
+
+  const removeComment = async (commentID: string) => {
+    setCommentBusy(commentID);
+    try {
+      await api.deleteComment(project.id, commentID);
+      setConfirmComment("");
+      await onRefresh();
+    } finally {
+      setCommentBusy("");
     }
   };
 
@@ -492,34 +552,139 @@ export function ProjectDrawer({
             role="tabpanel"
           >
             <ul className="comments">
-              {project.comments.map((item) => (
-                <li
-                  key={item.id}
-                  className={item.isAI ? "comment comment-ai" : "comment"}
-                >
-                  <Avatar initials={item.initials} name={item.author} />
-                  <div className="comment-body">
-                    <div className="comment-head">
-                      <strong>{item.author}</strong>
-                      {item.isAI ? (
-                        <span className="ai-badge">
-                          <Icon name="spark" size={11} />
-                          AI 助手
-                        </span>
+              {project.comments.map((item) => {
+                const ownComment =
+                  !item.isAI &&
+                  (item.authorId
+                    ? item.authorId === currentUserID
+                    : item.author === currentUserName);
+                const canModify =
+                  !item.deletedAt && (currentUserRole === "admin" || ownComment);
+                return (
+                  <li
+                    key={item.id}
+                    className={`${item.isAI ? "comment comment-ai" : "comment"} ${item.deletedAt ? "comment-deleted" : ""}`}
+                  >
+                    <Avatar initials={item.initials} name={item.author} />
+                    <div className="comment-body">
+                      <div className="comment-head">
+                        <strong>{item.author}</strong>
+                        {item.isAI ? (
+                          <span className="ai-badge">
+                            <Icon name="spark" size={11} />
+                            AI 助手
+                          </span>
+                        ) : null}
+                        {item.updatedAt ? (
+                          <button
+                            className="comment-edited-badge"
+                            type="button"
+                            onClick={() => setHistoryComment(item.id)}
+                          >
+                            ✏️ 已修改
+                          </button>
+                        ) : null}
+                        {item.deletedAt ? (
+                          <span className="comment-deleted-badge">🗑️ 已删除</span>
+                        ) : null}
+                        <small>{item.createdAt}</small>
+                        <button
+                          className="link-button"
+                          type="button"
+                          onClick={() => setHistoryComment(item.id)}
+                        >
+                          历史
+                        </button>
+                        {canModify ? (
+                          <button
+                            className="link-button"
+                            type="button"
+                            onClick={() => {
+                              setEditingComment(item.id);
+                              setEditBody(item.body);
+                            }}
+                          >
+                            修改
+                          </button>
+                        ) : null}
+                        {canModify ? (
+                          <button
+                            className="link-button danger-action"
+                            type="button"
+                            onClick={() => setConfirmComment(item.id)}
+                          >
+                            删除
+                          </button>
+                        ) : null}
+                        {!item.deletedAt ? (
+                          <button
+                            className="link-button"
+                            type="button"
+                            onClick={() => setReplyTo(item.author)}
+                          >
+                            回复
+                          </button>
+                        ) : null}
+                      </div>
+                      {item.deletedAt ? (
+                        <p className="comment-delete-meta">
+                          由 {item.deletedBy} 于 {item.deletedAt} 删除，仅管理员可见。
+                        </p>
                       ) : null}
-                      <small>{item.createdAt}</small>
-                      <button
-                        className="link-button"
-                        type="button"
-                        onClick={() => setReplyTo(item.author)}
-                      >
-                        回复
-                      </button>
+                      {editingComment === item.id ? (
+                        <div className="comment-edit-panel">
+                          <MarkdownComposer
+                            label={`修改 ${item.author} 的评论`}
+                            placeholder="修改评论内容…"
+                            rows={4}
+                            value={editBody}
+                            onChange={setEditBody}
+                          />
+                          <div className="comment-edit-actions">
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              type="button"
+                              onClick={() => setEditingComment("")}
+                            >
+                              取消
+                            </button>
+                            <button
+                              className="btn btn-primary btn-sm"
+                              disabled={!editBody.trim() || commentBusy === item.id}
+                              type="button"
+                              onClick={() => void saveEditedComment(item.id)}
+                            >
+                              保存修改
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <MarkdownView content={item.body} />
+                      )}
+                      {confirmComment === item.id ? (
+                        <div className="comment-delete-confirm" role="alert">
+                          <span>删除后仅管理员可见，历史记录会保留。</span>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            type="button"
+                            onClick={() => setConfirmComment("")}
+                          >
+                            取消
+                          </button>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={commentBusy === item.id}
+                            type="button"
+                            onClick={() => void removeComment(item.id)}
+                          >
+                            确认删除
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
-                    <MarkdownView content={item.body} />
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
               {project.comments.length === 0 ? (
                 <li className="comments-empty">
                   还没有讨论，成为第一个发言的人。
@@ -644,6 +809,13 @@ export function ProjectDrawer({
           </div>
         ) : null}
       </div>
+      {historyComment ? (
+        <CommentHistoryModal
+          commentId={historyComment}
+          projectId={project.id}
+          onClose={() => setHistoryComment("")}
+        />
+      ) : null}
     </Modal>
   );
 }

@@ -11,6 +11,7 @@
 - 博客式项目创建：`/projects/new` 提供大标题、简单陈述和分栏 Markdown 编辑器；AI 仅在手动操作或明确 `@AI` 时运行。
 - 独立管理中心 `/admin`：左右分栏、系统图表、团队详情、用户全生命周期、团队分配、全局审计和系统设置。
 - 项目协作：资料编辑、成员分配、评论回复、`@AI` Agent 回复、Markdown 文档与版本 Diff。
+- 评论治理：作者可修改和删除自己的评论，管理员可管理全部；修改保留逐版本 Diff 与 ✏️ 标识，团队成员可查看历史，软删除内容及其历史仅管理员可见，AI 不读取历史或已删除评论。
 - Markdown 工作流：项目说明、用户评论、AI 回复和文档均支持 GFM 渲染；编辑器支持编辑、预览和左右分栏，手机自动切换为上下布局。
 - GitHub 式项目仓库：README、可折叠文件树、路径导航、文件与文件夹管理、Markdown 预览和工程文件编辑；AI 生成文档同步到 `docs/ARCHITECTURE.md`。
 - AI 仓库权限：`@AI` 可列出、读取、新建、修改和删除当前项目内的路径，不能越出项目根目录；所有写入记录 AI 触发人并进入全局审计。
@@ -19,7 +20,7 @@
 - OpenAI 兼容 AI：自定义 API 地址、密钥、模型、Temperature、Token、超时和 Prompt，支持未保存配置测试。
 - AI 工作流：可选的新项目自动分析、定时增量文档、`@AI` Agent 回复；评论回复使用完整项目资料，可通过 AnySearch MCP 自主搜索和读取来源；异步任务记录真实状态和错误，不生成回退评分。
 - 用户与团队管理：首个管理员由环境变量创建；支持注册、管理员创建/编辑/删除用户、一次分配多个团队、保留团队角色、禁用和密码重置。
-- 工作区设置：名称、描述、成员创建权限、上传大小和文档任务间隔均可在页面配置。
+- 工作区设置：名称、描述、成员创建权限、上传大小和文档任务间隔均可在页面配置；自动文档 Cron 支持系统、团队、项目三级设置，项目覆盖团队，团队覆盖系统，留空自动继承。
 - 界面体验：明暗主题跟随系统并记忆选择，支持移动端导航和应用内删除确认。
 - 企业微信 Webhook：事件开关、测试推送、去重和重试。
 - 安全与审计：HS256 JWT、可配置会话有效期、bcrypt 密码、自助改密、密码变更后撤销旧令牌、实时权限校验和操作日志。
@@ -88,7 +89,7 @@ go run ./server
 
 ## 企业微信 Markdown 卡片
 
-在“系统设置 → 消息集成”中配置工作区默认机器人；团队负责人可在“团队空间 → 团队设置”覆盖当前团队的 Webhook、访问地址、启用状态和事件。所有推送只包含事件所属团队的信息，并使用独立去重键。可分别订阅新建项目、全部阶段变化、成员评论、智能分析完成、AI 评分变化、AI 回复、文档版本和项目文件变更。卡片包含标题、加粗、引用、字体颜色、行内代码和项目详情链接；AI 评分会按分数使用不同颜色，长消息会安全截断。
+在“系统设置 → 消息集成”中配置工作区默认机器人；团队负责人可在“团队空间 → 团队设置”覆盖当前团队的 Webhook、访问地址、启用状态和事件。所有推送只包含事件所属团队的信息，并使用独立去重键。可分别订阅新建项目、全部阶段变化、成员评论、智能分析完成、AI 评分变化、AI 回复、文档版本和项目文件变更。项目通知采用 `template_card` 与 `markdown_v2` 组合：模板卡片展示项目摘要、评分、团队属性和详情按钮，Markdown V2 展示完整 AI 内容，并原生保留表格、列表、标题、引用、分割线与代码块。长消息会按 Markdown 结构安全截断；“测试消息”会同时发送两类消息以验证客户端展示效果。
 
 `IDEAOPS_PUBLIC_URL` 可设置新数据库的初始工作区地址，例如 `https://ideaops.example.com`。未配置地址时仍发送完整卡片，只是不添加项目链接。测试消息同样使用 Markdown，并检查企业微信返回的 `errcode`。
 
@@ -132,9 +133,10 @@ cd ideaops-web && pnpm build:static
 - `POST /api/projects`
 - `GET|PATCH|DELETE /api/projects/{id}`
 - `POST /api/projects/{id}/comments`
+- `PATCH|DELETE /api/projects/{id}/comments/{commentId}`（作者或管理员）
+- `GET /api/projects/{id}/comments/{commentId}/history`（团队成员；删除后仅管理员）
 - `GET|POST /api/projects/{id}/files`（文件树、新建文件或文件夹）
 - `GET|PUT|DELETE /api/projects/{id}/files/content?path=...`（读取、保存、删除路径）
-- `DELETE /api/projects/{id}/comments/{commentId}`（仅管理员删除 AI 回复）
 - `POST /api/projects/{id}/analyze`
 - `POST /api/projects/{id}/documents`
 - `POST /api/projects/{id}/documents/generate`

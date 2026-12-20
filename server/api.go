@@ -110,6 +110,9 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusNotFound, "项目不存在")
 				return
 			}
+			if current.Role == "admin" {
+				project.Comments, _ = s.projectCommentsIncludingDeleted(id)
+			}
 			writeJSON(w, http.StatusOK, project)
 		case http.MethodPatch:
 			s.updateProject(w, r, id)
@@ -141,8 +144,19 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(parts) == 5 && parts[3] == "comments" && r.Method == http.MethodDelete {
-		s.deleteAIComment(w, r, id, parts[4])
+	if len(parts) == 5 && parts[3] == "comments" {
+		switch r.Method {
+		case http.MethodPatch:
+			s.updateComment(w, r, project, parts[4])
+		case http.MethodDelete:
+			s.deleteComment(w, r, project, parts[4])
+		default:
+			writeError(w, http.StatusMethodNotAllowed, "不支持的请求方法")
+		}
+		return
+	}
+	if len(parts) == 6 && parts[3] == "comments" && parts[5] == "history" && r.Method == http.MethodGet {
+		s.commentHistoryView(w, r, project, parts[4])
 		return
 	}
 	if len(parts) == 5 && parts[3] == "documents" && parts[4] == "generate" && r.Method == http.MethodPost {
@@ -246,12 +260,13 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 	}
 	previousStatus := project.Status
 	var input struct {
-		Status      *string   `json:"status"`
-		Title       *string   `json:"title"`
-		Summary     *string   `json:"summary"`
-		Description *string   `json:"description"`
-		Tags        *[]string `json:"tags"`
-		Members     *[]string `json:"members"`
+		Status                  *string         `json:"status"`
+		Title                   *string         `json:"title"`
+		Summary                 *string         `json:"summary"`
+		Description             *string         `json:"description"`
+		Tags                    *[]string       `json:"tags"`
+		Members                 *[]string       `json:"members"`
+		DocumentIntervalMinutes json.RawMessage `json:"documentIntervalMinutes"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -282,6 +297,22 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request, id string
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+	}
+	if input.DocumentIntervalMinutes != nil {
+		interval, err := parseDocumentIntervalOverride(input.DocumentIntervalMinutes)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		value := ""
+		if interval != nil {
+			value = strconv.Itoa(*interval)
+		}
+		if err := s.putSetting("project:"+id+":document_interval_minutes", value); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		project.DocumentIntervalMinutes = interval
 	}
 	if project.Title == "" || project.Summary == "" || project.Description == "" {
 		writeError(w, http.StatusBadRequest, "标题、摘要和详细描述不能为空")
@@ -332,7 +363,7 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, id string
 	}
 	defer tx.Rollback()
 	for _, query := range []string{
-		"DELETE FROM comments WHERE project_id=?", "DELETE FROM document_versions WHERE project_id=?", "DELETE FROM project_files WHERE project_id=?",
+		"DELETE FROM comment_history WHERE project_id=?", "DELETE FROM comments WHERE project_id=?", "DELETE FROM document_versions WHERE project_id=?", "DELETE FROM project_files WHERE project_id=?",
 		"DELETE FROM project_members WHERE project_id=?", "DELETE FROM ai_jobs WHERE project_id=?",
 		"DELETE FROM projects WHERE id=?",
 	} {
@@ -364,7 +395,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 	}
 	current, _ := s.currentUser(r)
 	commentID := fmt.Sprintf("c-%d", time.Now().UnixNano())
-	_, err = s.db.Exec("INSERT INTO comments(id,project_id,author,initials,body,created_at,is_ai) VALUES(?,?,?,?,?,?,0)", commentID, id, current.Name, current.Initials, strings.TrimSpace(input.Body), "刚刚")
+	_, err = s.db.Exec("INSERT INTO comments(id,project_id,author,author_id,initials,body,created_at,is_ai) VALUES(?,?,?,?,?,?,?,0)", commentID, id, current.Name, current.ID, current.Initials, strings.TrimSpace(input.Body), "刚刚")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -390,37 +421,6 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 		go s.runCommentReplyJob(jobID, id, commentID, current)
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": commentID, "aiStatus": aiStatus, "jobId": jobID})
-}
-
-func (s *Server) deleteAIComment(w http.ResponseWriter, r *http.Request, projectID, commentID string) {
-	current, err := s.currentUser(r)
-	project, projectErr := s.projectByID(projectID)
-	if err != nil || projectErr != nil || (current.Role != "admin" && !s.canManageTeam(current, project.TeamID)) {
-		writeError(w, http.StatusForbidden, "仅管理员或本团队负责人可以删除 AI 回复")
-		return
-	}
-	var isAI bool
-	err = s.db.QueryRow("SELECT is_ai FROM comments WHERE id=? AND project_id=?", commentID, projectID).Scan(&isAI)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "评论不存在")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !isAI {
-		writeError(w, http.StatusForbidden, "该接口仅用于删除 AI 回复")
-		return
-	}
-	if _, err := s.db.Exec("DELETE FROM comments WHERE id=? AND project_id=? AND is_ai=1", commentID, projectID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	current, _ = s.currentUser(r)
-	_, _ = s.db.Exec("UPDATE projects SET updated_at='刚刚' WHERE id=?", projectID)
-	s.audit(current.Name, "comment.ai.delete", projectID, commentID)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) analyzeProject(w http.ResponseWriter, r *http.Request, id string) {

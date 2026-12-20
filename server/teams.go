@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,6 +26,7 @@ func (s *Server) hydrateTeamConfig(team *Team) {
 	team.WebhookAppURL = s.teamSetting(team.ID, "app_url")
 	team.WebhookEnabled = s.teamSetting(team.ID, "enabled") == "1"
 	team.WebhookEvents = splitCSV(s.teamSetting(team.ID, "events"))
+	team.DocumentIntervalMinutes = s.configuredDocumentInterval("team:" + team.ID + ":document_interval_minutes")
 }
 
 func (s *Server) teamByID(id string) (Team, error) {
@@ -298,12 +300,13 @@ func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	var input struct {
-		Name           *string   `json:"name"`
-		Description    *string   `json:"description"`
-		WebhookURL     *string   `json:"webhookUrl"`
-		WebhookAppURL  *string   `json:"webhookAppUrl"`
-		WebhookEnabled *bool     `json:"webhookEnabled"`
-		WebhookEvents  *[]string `json:"webhookEvents"`
+		Name                    *string         `json:"name"`
+		Description             *string         `json:"description"`
+		WebhookURL              *string         `json:"webhookUrl"`
+		WebhookAppURL           *string         `json:"webhookAppUrl"`
+		WebhookEnabled          *bool           `json:"webhookEnabled"`
+		WebhookEvents           *[]string       `json:"webhookEvents"`
+		DocumentIntervalMinutes json.RawMessage `json:"documentIntervalMinutes"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -345,6 +348,19 @@ func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request, id string) {
 	if input.WebhookEvents != nil {
 		values["team:"+id+":events"] = strings.Join(*input.WebhookEvents, ",")
 	}
+	if input.DocumentIntervalMinutes != nil {
+		interval, err := parseDocumentIntervalOverride(input.DocumentIntervalMinutes)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		value := ""
+		if interval != nil {
+			value = fmt.Sprintf("%d", *interval)
+		}
+		values["team:"+id+":document_interval_minutes"] = value
+		team.DocumentIntervalMinutes = interval
+	}
 	if len(values) > 0 {
 		if err := s.putSettings(values); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -375,8 +391,10 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	defer tx.Rollback()
 	queries := []string{
+		"DELETE FROM comment_history WHERE project_id IN (SELECT id FROM projects WHERE team_id=?)",
 		"DELETE FROM comments WHERE project_id IN (SELECT id FROM projects WHERE team_id=?)",
 		"DELETE FROM document_versions WHERE project_id IN (SELECT id FROM projects WHERE team_id=?)",
+		"DELETE FROM project_files WHERE project_id IN (SELECT id FROM projects WHERE team_id=?)",
 		"DELETE FROM project_members WHERE project_id IN (SELECT id FROM projects WHERE team_id=?)",
 		"DELETE FROM ai_jobs WHERE project_id IN (SELECT id FROM projects WHERE team_id=?)",
 		"DELETE FROM notifications WHERE project_id IN (SELECT id FROM projects WHERE team_id=?)",

@@ -70,16 +70,6 @@ func webhookEscape(value string) string {
 	return html.EscapeString(escaped)
 }
 
-func limitWebhookContent(value string) string {
-	const limit = 3700
-	for index := range value {
-		if index > limit {
-			return strings.TrimSpace(value[:index]) + "\n\n…"
-		}
-	}
-	return value
-}
-
 func (s *Server) webhookProjectLink(projectID string, teamIDs ...string) string {
 	teamID := ""
 	if len(teamIDs) > 0 {
@@ -92,58 +82,32 @@ func (s *Server) webhookProjectLink(projectID string, teamIDs ...string) string 
 	return fmt.Sprintf("%s/project?id=%s", baseURL, url.QueryEscape(projectID))
 }
 
-func (s *Server) appendWebhookProjectLink(content, projectID string, teamIDs ...string) string {
-	link := s.webhookProjectLink(projectID, teamIDs...)
-	if link == "" {
-		return content
-	}
-	return content + fmt.Sprintf("\n\n[查看项目详情 · 打开 IdeaOps](%s)", link)
-}
-
-func scoreWebhookColor(score int) string {
-	if score >= 85 {
-		return "info"
-	}
-	if score >= 70 {
-		return "warning"
-	}
-	return "comment"
-}
-
 func (s *Server) sendProjectAnalysisWebhook(project Project, analysis aiAnalysis) error {
 	comment := strings.TrimSpace(analysis.Comment)
 	if comment == "" {
 		comment = "暂无补充建议"
 	}
-	content := fmt.Sprintf(`### IdeaOps · AI 智能分析完成
-**%s**
-> %s
-
-**AI 可行性评分**
-<font color="%s">**%d / 100 · %s**</font>
-
-**分析与建议**
-%s`, webhookEscape(project.Title), webhookEscape(project.Summary), scoreWebhookColor(analysis.Score), analysis.Score, webhookEscape(analysis.Label), comment)
-	return s.sendWebhookMarkdown("ai_analysis", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+	return s.sendProjectEvent("ai_analysis", project, wecomCardInput{
+		Title: "AI 智能分析完成", Summary: project.Summary,
+		Emphasis: &wecomEmphasis{Title: fmt.Sprintf("%d / 100", analysis.Score), Desc: analysis.Label},
+		Fields:   []wecomField{{KeyName: "分析结论", Value: analysis.Label}},
+	}, comment)
 }
 
 func (s *Server) sendProjectCreatedWebhook(project Project) error {
-	content := fmt.Sprintf(`### IdeaOps · 新项目创建
-**%s**
-> %s
-
-**负责人**：%s
-**所属团队**：%s`, webhookEscape(project.Title), webhookEscape(project.Summary), webhookEscape(project.Owner), webhookEscape(project.TeamName))
-	return s.sendWebhookMarkdown("new_idea", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+	return s.sendProjectEvent("new_idea", project, wecomCardInput{
+		Title: "新项目创建", Summary: project.Summary,
+		Emphasis: &wecomEmphasis{Title: "NEW", Desc: "项目已创建"},
+		Fields:   []wecomField{{KeyName: "负责人", Value: project.Owner}},
+	}, "## 项目说明\n"+project.Description)
 }
 
 func (s *Server) sendProjectScoreWebhook(project Project, previousScore int, analysis aiAnalysis) error {
-	content := fmt.Sprintf(`### IdeaOps · AI 评分变更
-**%s**
-
-<font color="%s">**%d → %d / 100**</font>
-> %s`, webhookEscape(project.Title), scoreWebhookColor(analysis.Score), previousScore, analysis.Score, webhookEscape(analysis.Label))
-	return s.sendWebhookMarkdown("ai_score", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+	body := fmt.Sprintf("## 评分变化\n**%d → %d / 100**\n> %s", previousScore, analysis.Score, webhookEscape(analysis.Label))
+	return s.sendProjectEvent("ai_score", project, wecomCardInput{
+		Title: "AI 评分变更", Summary: analysis.Label,
+		Emphasis: &wecomEmphasis{Title: fmt.Sprintf("%d → %d", previousScore, analysis.Score), Desc: "最新可行性评分"},
+	}, body)
 }
 
 func (s *Server) sendProjectCommentWebhook(project Project, comment Comment) error {
@@ -153,32 +117,27 @@ func (s *Server) sendProjectCommentWebhook(project Project, comment Comment) err
 		event = "ai_reply"
 		title = "AI 回复"
 	}
-	content := fmt.Sprintf(`### IdeaOps · %s
-**%s**
-> %s
-
-%s`, title, webhookEscape(project.Title), webhookEscape(comment.Author), strings.TrimSpace(comment.Body))
-	return s.sendWebhookMarkdown(event, s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+	return s.sendProjectEvent(event, project, wecomCardInput{
+		Title: title, Summary: "来自 " + comment.Author,
+		Emphasis: &wecomEmphasis{Title: "讨论", Desc: comment.Author},
+	}, strings.TrimSpace(comment.Body))
 }
 
 func (s *Server) sendRepositoryWebhook(project Project, actor, action, path string) error {
-	content := fmt.Sprintf(`### IdeaOps · 项目文件变更
-**%s**
-> %s
-
-**操作者**：%s
-`+"`%s`", webhookEscape(project.Title), webhookEscape(action), webhookEscape(actor), path)
-	return s.sendWebhookMarkdown("repo_update", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+	body := fmt.Sprintf("## 变更路径\n`%s`\n> 操作者：%s", path, webhookEscape(actor))
+	return s.sendProjectEvent("repo_update", project, wecomCardInput{
+		Title: "项目文件变更", Summary: action,
+		Emphasis: &wecomEmphasis{Title: action, Desc: actor},
+		Fields:   []wecomField{{KeyName: "操作者", Value: actor}},
+	}, body)
 }
 
 func (s *Server) sendProjectDocumentWebhook(project Project, version DocumentVersion) error {
-	content := fmt.Sprintf(`### IdeaOps · 项目文档更新
-**%s**
-> 新版本：%s
-
-**本次变更**
-<font color="info">%s</font>`, webhookEscape(project.Title), webhookEscape(version.Label), strings.TrimSpace(version.ChangeSummary))
-	return s.sendWebhookMarkdown("document_update", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+	return s.sendProjectEvent("document_update", project, wecomCardInput{
+		Title: "项目文档更新", Summary: version.ChangeSummary,
+		Emphasis: &wecomEmphasis{Title: version.Label, Desc: "文档新版本"},
+		Fields:   []wecomField{{KeyName: "作者", Value: version.Author}},
+	}, strings.TrimSpace(version.ChangeSummary))
 }
 
 func projectStatusLabel(status string) string {
@@ -188,21 +147,11 @@ func projectStatusLabel(status string) string {
 }
 
 func (s *Server) sendProjectStatusWebhook(project Project, label string) error {
-	color := "comment"
-	if project.Status == "done" {
-		color = "info"
-	} else if project.Status == "doing" || project.Status == "analysis" {
-		color = "warning"
-	}
-	content := fmt.Sprintf(`### IdeaOps · 项目状态更新
-**%s**
-> 项目阶段已发生变化
-
-**当前阶段**
-<font color="%s">**%s**</font>
-
-`+"`%s`", webhookEscape(project.Title), color, webhookEscape(label), projectCodeForWebhook(project.ID))
-	return s.sendWebhookMarkdown("status_change", s.appendWebhookProjectLink(content, project.ID, project.TeamID), project.TeamID)
+	body := fmt.Sprintf("## 当前阶段\n**%s**\n\n`%s`", webhookEscape(label), projectCodeForWebhook(project.ID))
+	return s.sendProjectEvent("status_change", project, wecomCardInput{
+		Title: "项目状态更新", Summary: "项目阶段已发生变化",
+		Emphasis: &wecomEmphasis{Title: label, Desc: "当前项目阶段"},
+	}, body)
 }
 
 func projectCodeForWebhook(projectID string) string {
@@ -222,11 +171,16 @@ func (s *Server) sendWebhookMarkdown(event, content string, teamIDs ...string) e
 	if len(teamIDs) > 0 {
 		teamID = teamIDs[0]
 	}
+	content = limitWebhookContentV2(sanitizeWebhookMarkdownV2(content))
+	return s.sendWebhookMessages(event, []map[string]any{{"msgtype": "markdown_v2", "markdown_v2": map[string]string{"content": content}}}, teamID)
+}
+
+func (s *Server) sendWebhookMessages(event string, messages []map[string]any, teamID string) error {
 	if !s.webhookEnabledFor(event, teamID) {
 		return nil
 	}
-	content = limitWebhookContent(content)
-	digest := sha256.Sum256([]byte(content))
+	encoded, _ := json.Marshal(messages)
+	digest := sha256.Sum256(encoded)
 	key := teamID + "|" + event + "|" + fmt.Sprintf("%x", digest[:8])
 	s.webhookMu.Lock()
 	now := time.Now()
@@ -241,7 +195,16 @@ func (s *Server) sendWebhookMarkdown(event, content string, teamIDs ...string) e
 	}
 	s.webhookSeen[key] = now
 	s.webhookMu.Unlock()
-	payload, _ := json.Marshal(map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": content}})
+	for _, message := range messages {
+		if err := s.postWebhookMessage(teamID, message); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) postWebhookMessage(teamID string, message map[string]any) error {
+	payload, _ := json.Marshal(message)
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		req, err := http.NewRequest(http.MethodPost, s.teamSetting(teamID, "url"), bytes.NewReader(payload))
@@ -281,31 +244,35 @@ func (s *Server) sendTestWebhook(teamIDs ...string) error {
 	if strings.TrimSpace(webhookURL) == "" {
 		return fmt.Errorf("请先配置 Webhook 地址")
 	}
-	content := `### IdeaOps · 企业微信连接测试
-<font color="info">**机器人配置成功**</font>
-> 工作区现在可以通过 Markdown 卡片接收项目进展。
-
-**卡片能力**
-标题、加粗、引用、字体颜色、行内代码与项目链接
-
-` + "`msgtype = markdown`"
-	if appURL := strings.TrimRight(strings.TrimSpace(s.teamSetting(teamID, "app_url")), "/"); appURL != "" {
-		content += fmt.Sprintf("\n\n[打开 IdeaOps 工作区](%s)", appURL)
+	appURL := strings.TrimRight(strings.TrimSpace(s.teamSetting(teamID, "app_url")), "/")
+	if appURL == "" {
+		appURL = "https://work.weixin.qq.com/"
 	}
-	payload, _ := json.Marshal(map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": content}})
-	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Post(webhookURL, "application/json", bytes.NewReader(payload))
-	if err != nil {
+	project := Project{ID: "p-connection-test", Title: "企业微信连接测试", TeamName: "消息集成", Summary: "Template Card 与 Markdown V2 联合验证"}
+	card := buildWecomTemplateCard(project, wecomCardInput{
+		Title: "IdeaOps 连接成功", Summary: "机器人已可以接收丰富的项目通知",
+		Emphasis: &wecomEmphasis{Title: "OK", Desc: "Webhook 连接正常"},
+		Fields:   []wecomField{{KeyName: "卡片", Value: "template_card"}, {KeyName: "正文", Value: "markdown_v2"}},
+	}, appURL)
+	richText := buildWecomMarkdownV2("IdeaOps 格式验证", project.Title, project.Summary, `### 支持的丰富格式
+**加粗** · *斜体* · `+"`行内代码`"+`
+
+> 项目摘要、评分与详情入口由模板卡片承载。
+
+- 表格、列表与代码块由 Markdown V2 承载
+- AI 长文会按结构安全截断
+
+| 模块 | 状态 | 展示方式 |
+| --- | --- | --- |
+| 模板卡片 | 正常 | 摘要、评分、属性、按钮 |
+| Markdown V2 | 正常 | 表格、列表、代码块 |
+
+`+"```"+`
+docs/ARCHITECTURE.md
+`+"```"+`
+[打开 IdeaOps 工作区](`+appURL+`)`)
+	if err := s.postWebhookMessage(teamID, card); err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	var result struct {
-		ErrCode int    `json:"errcode"`
-		ErrMsg  string `json:"errmsg"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&result)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || result.ErrCode != 0 {
-		return fmt.Errorf("Webhook 返回 HTTP %d：%s", resp.StatusCode, result.ErrMsg)
-	}
-	return nil
+	return s.postWebhookMessage(teamID, richText)
 }

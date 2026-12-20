@@ -663,6 +663,128 @@ func TestCommentReplyAgentUsesProjectContextAndAnySearch(t *testing.T) {
 	}
 }
 
+func TestCommentEditingHistoryAndSoftDeletePermissions(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	author := addTestUser(t, s, "u-comment-author", "评论作者", "comment-author@example.com", "member")
+	other := addTestUser(t, s, "u-comment-other", "其他成员", "comment-other@example.com", "member")
+	projectID := createTestProject(t, s, admin, "评论历史")
+	project, _ := s.projectByID(projectID)
+	addUserToTestTeam(t, s, project.TeamID, author.ID, "member")
+	addUserToTestTeam(t, s, project.TeamID, other.ID, "member")
+	createBody := bytes.NewBufferString(`{"body":"第一版评论"}`)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/comments", createBody)
+	createReq.Header.Set("Authorization", "Bearer "+s.token(author.ID, author.Role))
+	createRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(createRes, createReq)
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(createRes.Body.Bytes(), &created)
+	if createRes.Code != http.StatusCreated || created.ID == "" {
+		t.Fatalf("create comment status = %d: %s", createRes.Code, createRes.Body.String())
+	}
+	patch := func(user User, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPatch, "/api/projects/"+projectID+"/comments/"+created.ID, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+s.token(user.ID, user.Role))
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		return res
+	}
+	if res := patch(other, `{"body":"越权修改"}`); res.Code != http.StatusForbidden {
+		t.Fatalf("other user edit status = %d", res.Code)
+	}
+	if res := patch(author, `{"body":"第二版评论"}`); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "updatedAt") {
+		t.Fatalf("author edit status = %d: %s", res.Code, res.Body.String())
+	}
+	historyReq := httptest.NewRequest(http.MethodGet, "/api/projects/"+projectID+"/comments/"+created.ID+"/history", nil)
+	historyReq.Header.Set("Authorization", "Bearer "+s.token(other.ID, other.Role))
+	historyRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(historyRes, historyReq)
+	if historyRes.Code != http.StatusOK || !strings.Contains(historyRes.Body.String(), "第一版评论") || !strings.Contains(historyRes.Body.String(), "第二版评论") {
+		t.Fatalf("history status = %d: %s", historyRes.Code, historyRes.Body.String())
+	}
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/api/projects/"+projectID+"/comments/"+created.ID, nil)
+	deleteReq.Header.Set("Authorization", "Bearer "+s.token(author.ID, author.Role))
+	deleteRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(deleteRes, deleteReq)
+	if deleteRes.Code != http.StatusNoContent {
+		t.Fatalf("author delete status = %d: %s", deleteRes.Code, deleteRes.Body.String())
+	}
+	deleted, err := s.commentByID(projectID, created.ID)
+	if err != nil || deleted.DeletedAt == "" || deleted.DeletedBy != author.Name {
+		t.Fatalf("soft deleted comment = %+v, err = %v", deleted, err)
+	}
+	visible, _ := s.projectComments(projectID)
+	if len(visible) != 0 {
+		t.Fatalf("AI-visible comments include deleted: %+v", visible)
+	}
+	adminComments, _ := s.projectCommentsIncludingDeleted(projectID)
+	if len(adminComments) != 1 || adminComments[0].DeletedAt == "" {
+		t.Fatalf("admin deleted comments = %+v", adminComments)
+	}
+	historyRes = httptest.NewRecorder()
+	historyReq = httptest.NewRequest(http.MethodGet, "/api/projects/"+projectID+"/comments/"+created.ID+"/history", nil)
+	historyReq.Header.Set("Authorization", "Bearer "+s.token(other.ID, other.Role))
+	s.withAuth(s.projectRoute)(historyRes, historyReq)
+	if historyRes.Code != http.StatusNotFound {
+		t.Fatalf("member deleted history status = %d, want 404", historyRes.Code)
+	}
+	historyRes = httptest.NewRecorder()
+	historyReq = httptest.NewRequest(http.MethodGet, "/api/projects/"+projectID+"/comments/"+created.ID+"/history", nil)
+	historyReq.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	s.withAuth(s.projectRoute)(historyRes, historyReq)
+	if historyRes.Code != http.StatusOK || !strings.Contains(historyRes.Body.String(), "第一版评论") {
+		t.Fatalf("admin deleted history status = %d: %s", historyRes.Code, historyRes.Body.String())
+	}
+}
+
+func TestDocumentIntervalInheritance(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	projectID := createTestProject(t, s, admin, "调度继承")
+	project, _ := s.projectByID(projectID)
+	if got := s.documentIntervalForProject(project); got != 1440 {
+		t.Fatalf("system interval = %d", got)
+	}
+	teamInterval := 90
+	if err := s.putSetting("team:"+project.TeamID+":document_interval_minutes", "90"); err != nil {
+		t.Fatal(err)
+	}
+	project.DocumentIntervalMinutes = nil
+	if got := s.documentIntervalForProject(project); got != teamInterval {
+		t.Fatalf("team interval = %d", got)
+	}
+	body := bytes.NewBufferString(`{"documentIntervalMinutes":30}`)
+	req := httptest.NewRequest(http.MethodPatch, "/api/projects/"+projectID, body)
+	req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	res := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("project interval status = %d: %s", res.Code, res.Body.String())
+	}
+	project, _ = s.projectByID(projectID)
+	if project.DocumentIntervalMinutes == nil || *project.DocumentIntervalMinutes != 30 || s.documentIntervalForProject(project) != 30 {
+		t.Fatalf("project interval = %+v", project.DocumentIntervalMinutes)
+	}
+	body = bytes.NewBufferString(`{"documentIntervalMinutes":null}`)
+	req = httptest.NewRequest(http.MethodPatch, "/api/projects/"+projectID, body)
+	req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	res = httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("clear project interval status = %d", res.Code)
+	}
+	project, _ = s.projectByID(projectID)
+	if project.DocumentIntervalMinutes != nil || s.documentIntervalForProject(project) != teamInterval {
+		t.Fatalf("inherited interval = %+v", project.DocumentIntervalMinutes)
+	}
+	if _, err := parseDocumentIntervalOverride(json.RawMessage(`0`)); err == nil {
+		t.Fatal("zero document interval accepted")
+	}
+}
+
 func TestProjectRepositoryPermissionsCRUDAndAgentAudit(t *testing.T) {
 	s := testServer(t)
 	admin := testUser(t, s, "admin@example.com")
@@ -926,7 +1048,7 @@ func TestNotificationProjectLinksAndReadIsolation(t *testing.T) {
 	}
 }
 
-func TestOnlyAdminsCanDeleteAIComments(t *testing.T) {
+func TestAdminCanDeleteAllComments(t *testing.T) {
 	s := testServer(t)
 	admin := testUser(t, s, "admin@example.com")
 	member := addTestUser(t, s, "u-member", "普通成员", "member@example.com", "member")
@@ -945,7 +1067,7 @@ func TestOnlyAdminsCanDeleteAIComments(t *testing.T) {
 		user      User
 		commentID string
 		want      int
-	}{{"member AI", member, "c-ai", http.StatusNotFound}, {"admin human", admin, "c-human", http.StatusForbidden}, {"admin AI", admin, "c-ai", http.StatusNoContent}, {"missing", admin, "c-ai", http.StatusNotFound}} {
+	}{{"member AI", member, "c-ai", http.StatusNotFound}, {"admin human", admin, "c-human", http.StatusNoContent}, {"admin AI", admin, "c-ai", http.StatusNoContent}, {"missing", admin, "c-missing", http.StatusNotFound}} {
 		req := httptest.NewRequest(http.MethodDelete, "/api/projects/"+projectID+"/comments/"+test.commentID, nil)
 		req.Header.Set("Authorization", "Bearer "+s.token(test.user.ID, test.user.Role))
 		res := httptest.NewRecorder()
@@ -957,7 +1079,7 @@ func TestOnlyAdminsCanDeleteAIComments(t *testing.T) {
 	var humanCount int
 	_ = s.db.QueryRow("SELECT COUNT(*) FROM comments WHERE id='c-human'").Scan(&humanCount)
 	if humanCount != 1 {
-		t.Fatal("human comment was deleted")
+		t.Fatal("human comment was hard deleted")
 	}
 }
 
@@ -988,23 +1110,45 @@ func TestAllProjectStatusChangesTriggerWebhook(t *testing.T) {
 	}
 }
 
+func TestWebhookMarkdownConvertsGFMTablesAndBalancesTruncation(t *testing.T) {
+	input := "### AI 回复\n\n| # | 待明确 | 需要的结论形式 |\n|---|---|---|\n| 1 | 目标用户 | 一句话定位 |\n\n- **列表**\n![架构图](https://example.com/architecture.png)"
+	output := sanitizeWebhookMarkdown(input)
+	for _, expected := range []string{"**AI 回复**", "**1**", "• **待明确**：目标用户", "• **需要的结论形式**：一句话定位", "• **列表**", "[架构图](https://example.com/architecture.png)"} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("webhook markdown missing %q:\n%s", expected, output)
+		}
+	}
+	if strings.Contains(output, "|---") || strings.Contains(output, "```") {
+		t.Fatalf("unsupported markdown remains: %s", output)
+	}
+	v2 := sanitizeWebhookMarkdownV2("<font color=\"info\">**重点**</font>\n" + input + "\n```go\nfmt.Println(\"ok\")\n```")
+	for _, expected := range []string{"**重点**", "| # | 待明确 | 需要的结论形式 |", "|---|---|---|", "```go", "[架构图](https://example.com/architecture.png)"} {
+		if !strings.Contains(v2, expected) {
+			t.Errorf("markdown v2 missing %q:\n%s", expected, v2)
+		}
+	}
+	if strings.Contains(v2, "<font") {
+		t.Fatalf("markdown v2 contains unsupported font color: %s", v2)
+	}
+	truncated := limitWebhookContent("**" + strings.Repeat("测", 2000) + "\n[资料](https://example.com)")
+	if !strings.HasSuffix(truncated, "…") || strings.Count(truncated, "**")%2 != 0 || !strings.Contains(truncated, "测") {
+		t.Fatalf("unbalanced truncated markdown: %q", truncated)
+	}
+	truncatedV2 := limitWebhookContentV2("```go\n" + strings.Repeat("测", 2000))
+	if strings.Count(truncatedV2, "```")%2 != 0 {
+		t.Fatalf("unclosed code fence: %q", truncatedV2)
+	}
+}
+
 func TestRichProjectWebhookMarkdownCards(t *testing.T) {
 	s := testServer(t)
-	var messages []string
+	var messages []map[string]any
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload struct {
-			MsgType  string `json:"msgtype"`
-			Markdown struct {
-				Content string `json:"content"`
-			} `json:"markdown"`
-		}
+		var payload map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
 		}
-		if payload.MsgType != "markdown" {
-			t.Errorf("msgtype = %q", payload.MsgType)
-		}
-		messages = append(messages, payload.Markdown.Content)
+		messages = append(messages, payload)
 		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
 	}))
 	defer receiver.Close()
@@ -1031,28 +1175,51 @@ func TestRichProjectWebhookMarkdownCards(t *testing.T) {
 	if err := s.sendProjectCreatedWebhook(project); err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 6 {
-		t.Fatalf("messages = %d", len(messages))
+	if len(messages) != 12 {
+		t.Fatalf("messages = %d, want 12", len(messages))
 	}
-	for _, expected := range []string{"### IdeaOps · AI 智能分析完成", "**知识库 \\*AI\\***", "提升 &lt;检索&gt; 质量", `<font color="info">**91 / 100 · 优先推进**</font>`, "**先验证核心流程**", "[查看项目详情 · 打开 IdeaOps](https://ideaops.example.com/project?id=p-123)"} {
-		if !strings.Contains(messages[0], expected) {
-			t.Errorf("analysis card missing %q:\n%s", expected, messages[0])
+	markdownContent := func(index int) string {
+		t.Helper()
+		if messages[index]["msgtype"] != "markdown_v2" {
+			t.Fatalf("message %d type = %v", index, messages[index]["msgtype"])
+		}
+		body := messages[index]["markdown_v2"].(map[string]any)
+		return body["content"].(string)
+	}
+	cardContent := func(index int) map[string]any {
+		t.Helper()
+		if messages[index]["msgtype"] != "template_card" {
+			t.Fatalf("message %d type = %v", index, messages[index]["msgtype"])
+		}
+		return messages[index]["template_card"].(map[string]any)
+	}
+	analysisCard := cardContent(0)
+	if analysisCard["card_type"] != "text_notice" || analysisCard["emphasis_content"].(map[string]any)["title"] != "91 / 100" {
+		t.Fatalf("analysis card = %+v", analysisCard)
+	}
+	if analysisCard["card_action"].(map[string]any)["url"] != "https://ideaops.example.com/project?id=p-123" {
+		t.Fatalf("analysis card action = %+v", analysisCard["card_action"])
+	}
+	analysisMarkdown := markdownContent(1)
+	for _, expected := range []string{"# AI 智能分析完成", "## 知识库 \\*AI\\*", "提升 &lt;检索&gt; 质量", "**先验证核心流程**", "> 控制冷启动风险"} {
+		if !strings.Contains(analysisMarkdown, expected) {
+			t.Errorf("analysis markdown missing %q:\n%s", expected, analysisMarkdown)
 		}
 	}
-	if !strings.Contains(messages[1], "新版本：v0.2") || !strings.Contains(messages[1], `<font color="info">补充 **评测计划**</font>`) {
-		t.Fatalf("document card = %s", messages[1])
+	if !strings.Contains(markdownContent(3), "补充 **评测计划**") {
+		t.Fatalf("document markdown = %s", markdownContent(3))
 	}
-	if !strings.Contains(messages[2], `<font color="info">**已完成**</font>`) || !strings.Contains(messages[2], "`IDEA-123`") {
-		t.Fatalf("status card = %s", messages[2])
+	if !strings.Contains(markdownContent(5), "**已完成**") || !strings.Contains(markdownContent(5), "`IDEA-123`") {
+		t.Fatalf("status markdown = %s", markdownContent(5))
 	}
-	if !strings.Contains(messages[3], "新评论") || !strings.Contains(messages[3], "灰度方案") {
-		t.Fatalf("comment card = %s", messages[3])
+	if !strings.Contains(markdownContent(7), "灰度方案") {
+		t.Fatalf("comment markdown = %s", markdownContent(7))
 	}
-	if !strings.Contains(messages[4], "76 → 91 / 100") {
-		t.Fatalf("score card = %s", messages[4])
+	if !strings.Contains(markdownContent(9), "76 → 91 / 100") {
+		t.Fatalf("score markdown = %s", markdownContent(9))
 	}
-	if !strings.Contains(messages[5], "新项目创建") {
-		t.Fatalf("created card = %s", messages[5])
+	if !strings.Contains(markdownContent(11), "项目说明") {
+		t.Fatalf("created markdown = %s", markdownContent(11))
 	}
 }
 

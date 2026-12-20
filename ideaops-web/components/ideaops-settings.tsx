@@ -26,6 +26,8 @@ const ACTION_LABELS: Record<string, string> = {
   "project.analyze": "AI 分析",
   "project.analyze.failed": "AI 分析失败",
   "comment.create": "发布评论",
+  "comment.update": "修改评论",
+  "comment.delete": "删除评论",
   "comment.ai.reply": "AI 评论回复",
   "comment.ai.reply.failed": "AI 回复失败",
   "comment.ai.delete": "删除 AI 回复",
@@ -714,7 +716,7 @@ export function Integrations({
                 </div>
                 <div className="field span-2">
                   <label htmlFor="document-interval">
-                    定时文档任务间隔（分钟）
+                    系统统一自动文档 Cron 间隔（分钟）
                   </label>
                   <input
                     id="document-interval"
@@ -729,7 +731,7 @@ export function Integrations({
                       })
                     }
                   />
-                  <small>仅在 AI 服务和“定时增量文档”同时启用时执行。</small>
+                  <small>团队默认继承此设置，项目默认继承团队；也可分别覆盖。仅在 AI 服务和“定时增量文档”同时启用时执行。</small>
                 </div>
               </div>
               <SettingToggle

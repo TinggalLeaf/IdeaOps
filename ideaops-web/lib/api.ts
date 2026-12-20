@@ -3,6 +3,8 @@ import type {
   AISettingsInput,
   AppState,
   AuditLog,
+  Comment,
+  CommentHistory,
   DocumentVersion,
   Project,
   ProjectStatus,
@@ -110,7 +112,13 @@ export const api = {
       | Partial<
           Pick<
             Project,
-            "title" | "summary" | "description" | "tags" | "status" | "members"
+            | "title"
+            | "summary"
+            | "description"
+            | "tags"
+            | "status"
+            | "members"
+            | "documentIntervalMinutes"
           >
         >,
   ) {
@@ -161,10 +169,23 @@ export const api = {
     );
   },
 
-  deleteAIComment(projectId: string, commentId: string) {
+  updateComment(projectId: string, commentId: string, body: string) {
+    return request<Comment>(`/projects/${projectId}/comments/${commentId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ body }),
+    });
+  },
+
+  deleteComment(projectId: string, commentId: string) {
     return request<void>(`/projects/${projectId}/comments/${commentId}`, {
       method: "DELETE",
     });
+  },
+
+  getCommentHistory(projectId: string, commentId: string) {
+    return request<{ comment: Comment; history: CommentHistory[] }>(
+      `/projects/${projectId}/comments/${commentId}/history`,
+    );
   },
 
   createComment(id: string, body: string, replyTo?: string) {
@@ -272,6 +293,7 @@ export const api = {
       webhookAppUrl: string;
       webhookEnabled: boolean;
       webhookEvents: string[];
+      documentIntervalMinutes: number | null;
     }>,
   ) {
     return request<Team>(`/teams/${id}`, {

@@ -710,6 +710,9 @@ export function IdeaOpsDashboard({
           canEdit={canEditProject(selectedProject)}
           currentUserInitials={state.currentUser.initials}
           currentUserName={state.currentUser.name}
+          currentUserID={state.currentUser.id}
+          currentUserRole={state.currentUser.role}
+          onRefresh={refresh}
           project={selectedProject}
           users={state.users}
           onAnalyze={runAIAnalysis}

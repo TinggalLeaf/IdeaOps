@@ -86,10 +86,22 @@ type User struct {
 type Comment struct {
 	ID        string `json:"id"`
 	Author    string `json:"author"`
+	AuthorID  string `json:"authorId,omitempty"`
 	Initials  string `json:"initials"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	DeletedAt string `json:"deletedAt,omitempty"`
+	DeletedBy string `json:"deletedBy,omitempty"`
 	IsAI      bool   `json:"isAI"`
+}
+
+type CommentHistory struct {
+	ID        string `json:"id"`
+	CommentID string `json:"commentId"`
+	Body      string `json:"body"`
+	EditedAt  string `json:"editedAt"`
+	EditedBy  string `json:"editedBy"`
 }
 
 type DocumentVersion struct {
@@ -112,19 +124,20 @@ type RepositoryFile struct {
 }
 
 type Team struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Description    string   `json:"description"`
-	OwnerID        string   `json:"ownerId"`
-	OwnerName      string   `json:"ownerName"`
-	Role           string   `json:"role"`
-	MemberCount    int      `json:"memberCount"`
-	ProjectCount   int      `json:"projectCount"`
-	CreatedAt      string   `json:"createdAt"`
-	WebhookURL     string   `json:"webhookUrl"`
-	WebhookAppURL  string   `json:"webhookAppUrl"`
-	WebhookEnabled bool     `json:"webhookEnabled"`
-	WebhookEvents  []string `json:"webhookEvents"`
+	ID                      string   `json:"id"`
+	Name                    string   `json:"name"`
+	Description             string   `json:"description"`
+	OwnerID                 string   `json:"ownerId"`
+	OwnerName               string   `json:"ownerName"`
+	Role                    string   `json:"role"`
+	MemberCount             int      `json:"memberCount"`
+	ProjectCount            int      `json:"projectCount"`
+	CreatedAt               string   `json:"createdAt"`
+	WebhookURL              string   `json:"webhookUrl"`
+	WebhookAppURL           string   `json:"webhookAppUrl"`
+	WebhookEnabled          bool     `json:"webhookEnabled"`
+	WebhookEvents           []string `json:"webhookEvents"`
+	DocumentIntervalMinutes *int     `json:"documentIntervalMinutes,omitempty"`
 }
 
 type TeamMember struct {
@@ -140,23 +153,24 @@ type TeamDetail struct {
 }
 
 type Project struct {
-	ID               string            `json:"id"`
-	TeamID           string            `json:"teamId"`
-	TeamName         string            `json:"teamName"`
-	Title            string            `json:"title"`
-	Summary          string            `json:"summary"`
-	Description      string            `json:"description"`
-	Status           string            `json:"status"`
-	Tags             []string          `json:"tags"`
-	Owner            string            `json:"owner"`
-	OwnerID          string            `json:"ownerId"`
-	OwnerInitials    string            `json:"ownerInitials"`
-	UpdatedAt        string            `json:"updatedAt"`
-	AIScore          int               `json:"aiScore"`
-	AILabel          string            `json:"aiLabel"`
-	Members          []string          `json:"members"`
-	Comments         []Comment         `json:"comments"`
-	DocumentVersions []DocumentVersion `json:"documentVersions"`
+	ID                      string            `json:"id"`
+	TeamID                  string            `json:"teamId"`
+	TeamName                string            `json:"teamName"`
+	Title                   string            `json:"title"`
+	Summary                 string            `json:"summary"`
+	Description             string            `json:"description"`
+	Status                  string            `json:"status"`
+	Tags                    []string          `json:"tags"`
+	Owner                   string            `json:"owner"`
+	OwnerID                 string            `json:"ownerId"`
+	OwnerInitials           string            `json:"ownerInitials"`
+	UpdatedAt               string            `json:"updatedAt"`
+	AIScore                 int               `json:"aiScore"`
+	AILabel                 string            `json:"aiLabel"`
+	Members                 []string          `json:"members"`
+	Comments                []Comment         `json:"comments"`
+	DocumentVersions        []DocumentVersion `json:"documentVersions"`
+	DocumentIntervalMinutes *int              `json:"documentIntervalMinutes,omitempty"`
 }
 
 type Notification struct {

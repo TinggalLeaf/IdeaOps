@@ -18,6 +18,7 @@ import {
 import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
 import { RepositoryBrowser } from "./repository-browser";
+import { CommentHistoryModal } from "./comment-history";
 
 import { APIError, api } from "@/lib/api";
 import { projectCode } from "@/lib/format";
@@ -33,6 +34,9 @@ export function ProjectPage() {
   const [busy, setBusy] = React.useState("");
   const [comment, setComment] = React.useState("");
   const [confirmComment, setConfirmComment] = React.useState("");
+  const [historyComment, setHistoryComment] = React.useState("");
+  const [editingComment, setEditingComment] = React.useState("");
+  const [editBody, setEditBody] = React.useState("");
   const [confirmProject, setConfirmProject] = React.useState(false);
 
   const leave = React.useCallback(() => {
@@ -163,10 +167,19 @@ export function ProjectPage() {
 
   const deleteComment = (commentID: string) =>
     perform(`comment-${commentID}`, async () => {
-      await api.deleteAIComment(projectID, commentID);
+      await api.deleteComment(projectID, commentID);
       setConfirmComment("");
       await refresh();
-      setNotice("AI 回复已删除");
+      setNotice("评论已删除；管理员仍可查看删除记录");
+    });
+
+  const saveComment = (commentID: string) =>
+    perform(`comment-${commentID}`, async () => {
+      if (!editBody.trim()) return;
+      await api.updateComment(projectID, commentID, editBody.trim());
+      setEditingComment("");
+      await refresh();
+      setNotice("评论已修改，版本 Diff 已保存");
     });
 
   const move = (status: ProjectStatus) =>
@@ -212,7 +225,6 @@ export function ProjectPage() {
   const isTeamOwner = teamRole === "owner";
   const canEdit = isAdmin || Boolean(teamRole);
   const canDelete = isAdmin || isTeamOwner || project.ownerId === current.id;
-  const canModerateAI = isAdmin || isTeamOwner;
 
   return (
     <div className="issue-page">
@@ -352,67 +364,141 @@ export function ProjectPage() {
                 <Icon name="message" size={18} />
               </div>
               <div className="issue-timeline">
-                {project.comments.map((item) => (
-                  <article
-                    key={item.id}
-                    className={
-                      item.isAI ? "issue-post issue-ai-post" : "issue-post"
-                    }
-                  >
-                    <header className="issue-post-head">
-                      <Avatar initials={item.initials} name={item.author} />
-                      <div>
-                        <strong>{item.author}</strong>
-                        <span>{item.isAI ? "AI 生成的回复" : "项目讨论"}</span>
-                      </div>
-                      {item.isAI ? (
-                        <span className="ai-badge">
-                          <Icon name="spark" size={11} />
-                          AI
-                        </span>
+                {project.comments.map((item) => {
+                  const ownComment =
+                    !item.isAI &&
+                    (item.authorId
+                      ? item.authorId === current.id
+                      : item.author === current.name);
+                  const canEditComment =
+                    !item.deletedAt && (isAdmin || ownComment);
+                  const canDeleteComment =
+                    canEditComment || (isTeamOwner && item.isAI && !item.deletedAt);
+                  return (
+                    <article
+                      key={item.id}
+                      className={`${item.isAI ? "issue-post issue-ai-post" : "issue-post"} ${item.deletedAt ? "comment-deleted" : ""}`}
+                    >
+                      <header className="issue-post-head">
+                        <Avatar initials={item.initials} name={item.author} />
+                        <div>
+                          <strong>{item.author}</strong>
+                          <span>{item.isAI ? "AI 生成的回复" : "项目讨论"}</span>
+                        </div>
+                        {item.isAI ? (
+                          <span className="ai-badge">
+                            <Icon name="spark" size={11} />
+                            AI
+                          </span>
+                        ) : null}
+                        {item.updatedAt ? (
+                          <button
+                            className="comment-edited-badge"
+                            type="button"
+                            onClick={() => setHistoryComment(item.id)}
+                          >
+                            ✏️ 已修改
+                          </button>
+                        ) : null}
+                        {item.deletedAt ? (
+                          <span className="comment-deleted-badge">🗑️ 已删除</span>
+                        ) : null}
+                        <time>{item.createdAt}</time>
+                        <button
+                          aria-label={`查看 ${item.author} 的评论历史`}
+                          className="icon-btn"
+                          title="查看修改历史"
+                          type="button"
+                          onClick={() => setHistoryComment(item.id)}
+                        >
+                          <Icon name="history" size={14} />
+                        </button>
+                        {canEditComment ? (
+                          <button
+                            aria-label={`修改 ${item.author} 的评论`}
+                            className="icon-btn"
+                            title="修改评论"
+                            type="button"
+                            onClick={() => {
+                              setEditingComment(item.id);
+                              setEditBody(item.body);
+                            }}
+                          >
+                            <Icon name="edit" size={14} />
+                          </button>
+                        ) : null}
+                        {canDeleteComment ? (
+                          <button
+                            aria-label={`删除 ${item.author} 的评论`}
+                            className="icon-btn danger-action"
+                            title="删除评论"
+                            type="button"
+                            onClick={() => setConfirmComment(item.id)}
+                          >
+                            <Icon name="trash" size={14} />
+                          </button>
+                        ) : null}
+                      </header>
+                      {item.deletedAt ? (
+                        <p className="comment-delete-meta">
+                          由 {item.deletedBy} 于 {item.deletedAt} 删除，仅管理员可见。
+                        </p>
                       ) : null}
-                      <time>{item.createdAt}</time>
-                      {canModerateAI && item.isAI ? (
-                        <button
-                          aria-label={`删除 ${item.author} 的 AI 回复`}
-                          className="icon-btn danger-action"
-                          title="删除 AI 回复"
-                          type="button"
-                          onClick={() => setConfirmComment(item.id)}
-                        >
-                          <Icon name="trash" size={14} />
-                        </button>
+                      {editingComment === item.id ? (
+                        <div className="comment-edit-panel">
+                          <MarkdownComposer
+                            label={`修改 ${item.author} 的评论`}
+                            placeholder="修改评论内容…"
+                            rows={5}
+                            value={editBody}
+                            onChange={setEditBody}
+                          />
+                          <div className="comment-edit-actions">
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              type="button"
+                              onClick={() => setEditingComment("")}
+                            >
+                              取消
+                            </button>
+                            <button
+                              className="btn btn-primary btn-sm"
+                              disabled={!editBody.trim() || busy === `comment-${item.id}`}
+                              type="button"
+                              onClick={() => void saveComment(item.id)}
+                            >
+                              保存修改
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="issue-post-body">
+                          <MarkdownView content={item.body} />
+                        </div>
+                      )}
+                      {confirmComment === item.id ? (
+                        <div className="comment-delete-confirm" role="alert">
+                          <span>确认删除这条评论？删除后仅管理员可见，修改历史会保留。</span>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            type="button"
+                            onClick={() => setConfirmComment("")}
+                          >
+                            取消
+                          </button>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={busy === `comment-${item.id}`}
+                            type="button"
+                            onClick={() => void deleteComment(item.id)}
+                          >
+                            {busy === `comment-${item.id}` ? "删除中…" : "确认删除"}
+                          </button>
+                        </div>
                       ) : null}
-                    </header>
-                    <div className="issue-post-body">
-                      <MarkdownView content={item.body} />
-                    </div>
-                    {confirmComment === item.id ? (
-                      <div className="comment-delete-confirm" role="alert">
-                        <span>
-                          确认删除这条 AI 回复？项目评分和分析记录不受影响。
-                        </span>
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          type="button"
-                          onClick={() => setConfirmComment("")}
-                        >
-                          取消
-                        </button>
-                        <button
-                          className="btn btn-danger btn-sm"
-                          disabled={busy === `comment-${item.id}`}
-                          type="button"
-                          onClick={() => void deleteComment(item.id)}
-                        >
-                          {busy === `comment-${item.id}`
-                            ? "删除中…"
-                            : "确认删除"}
-                        </button>
-                      </div>
-                    ) : null}
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
                 {project.comments.length === 0 ? (
                   <div className="issue-empty">
                     <Icon name="message" size={22} />
@@ -535,6 +621,13 @@ export function ProjectPage() {
         </div>
       </main>
 
+      {historyComment ? (
+        <CommentHistoryModal
+          commentId={historyComment}
+          projectId={projectID}
+          onClose={() => setHistoryComment("")}
+        />
+      ) : null}
       {confirmProject ? (
         <ConfirmProjectDelete
           busy={busy === "delete-project"}

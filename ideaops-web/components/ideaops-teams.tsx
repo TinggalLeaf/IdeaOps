@@ -48,6 +48,7 @@ export function TeamCenter({
   const [appURL, setAppURL] = React.useState("");
   const [webhookEnabled, setWebhookEnabled] = React.useState(false);
   const [webhookEvents, setWebhookEvents] = React.useState<string[]>([]);
+  const [documentInterval, setDocumentInterval] = React.useState("");
   const createNameRef = React.useRef<HTMLInputElement>(null);
 
   const loadTeam = React.useCallback(async () => {
@@ -97,6 +98,11 @@ export function TeamCenter({
     setAppURL(detail.webhookAppUrl);
     setWebhookEnabled(detail.webhookEnabled);
     setWebhookEvents(detail.webhookEvents);
+    setDocumentInterval(
+      detail.documentIntervalMinutes
+        ? String(detail.documentIntervalMinutes)
+        : "",
+    );
   }, [detail]);
 
   const run = async (key: string, task: () => Promise<void>) => {
@@ -144,6 +150,9 @@ export function TeamCenter({
         webhookAppUrl: appURL,
         webhookEnabled,
         webhookEvents,
+        documentIntervalMinutes: documentInterval.trim()
+          ? Number(documentInterval)
+          : null,
       });
       await loadTeam();
       await onRefresh();
@@ -481,6 +490,25 @@ export function TeamCenter({
                                 setFormDescription(event.target.value)
                               }
                             />
+                          </div>
+                          <div className="field span-2">
+                            <label htmlFor="team-document-interval">
+                              团队自动文档 Cron 间隔（分钟）
+                            </label>
+                            <input
+                              id="team-document-interval"
+                              max="43200"
+                              min="1"
+                              placeholder="留空继承系统统一设置"
+                              type="number"
+                              value={documentInterval}
+                              onChange={(event) =>
+                                setDocumentInterval(event.target.value)
+                              }
+                            />
+                            <small>
+                              团队内项目默认使用该间隔；项目可在自己的设置中覆盖。
+                            </small>
                           </div>
                         </div>
                       </section>

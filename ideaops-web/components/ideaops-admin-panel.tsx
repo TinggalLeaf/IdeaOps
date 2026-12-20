@@ -62,6 +62,8 @@ const ACTION_LABEL: Record<string, string> = {
   "project.update": "更新项目",
   "project.delete": "删除项目",
   "comment.create": "发布评论",
+  "comment.update": "修改评论",
+  "comment.delete": "删除评论",
   "comment.ai.reply": "AI 评论回复",
   "comment.ai.reply.failed": "AI 回复失败",
   "comment.ai.delete": "删除 AI 回复",

@@ -16,6 +16,7 @@ export type Team = {
   webhookAppUrl: string;
   webhookEnabled: boolean;
   webhookEvents: string[];
+  documentIntervalMinutes?: number | null;
 };
 
 export type TeamMember = User & {
@@ -43,10 +44,22 @@ export type User = {
 export type Comment = {
   id: string;
   author: string;
+  authorId?: string;
   initials: string;
   body: string;
   createdAt: string;
+  updatedAt?: string;
+  deletedAt?: string;
+  deletedBy?: string;
   isAI?: boolean;
+};
+
+export type CommentHistory = {
+  id: string;
+  commentId: string;
+  body: string;
+  editedAt: string;
+  editedBy: string;
 };
 
 export type DocumentVersion = {
@@ -86,6 +99,7 @@ export type Project = {
   members: string[];
   comments: Comment[];
   documentVersions: DocumentVersion[];
+  documentIntervalMinutes?: number | null;
 };
 
 export type Notification = {

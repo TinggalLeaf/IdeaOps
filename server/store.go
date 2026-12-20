@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 CREATE TABLE IF NOT EXISTS project_members (project_id TEXT NOT NULL, user_name TEXT NOT NULL, PRIMARY KEY(project_id, user_name));
 CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, author TEXT NOT NULL, initials TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, is_ai INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS comment_history (
+  id TEXT PRIMARY KEY, comment_id TEXT NOT NULL, project_id TEXT NOT NULL,
+  body TEXT NOT NULL, edited_at TEXT NOT NULL, edited_by TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS document_versions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, author TEXT NOT NULL, content TEXT NOT NULL, change_summary TEXT NOT NULL, source_comment_count INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS project_files (
   project_id TEXT NOT NULL, path TEXT NOT NULL, type TEXT NOT NULL,
@@ -75,6 +79,17 @@ CREATE INDEX IF NOT EXISTS idx_project_files_project ON project_files(project_id
 		return err
 	}
 	if err := ensureColumn(s.db, "projects", "team_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	for column, definition := range map[string]string{
+		"author_id": "TEXT NOT NULL DEFAULT ''", "updated_at": "TEXT NOT NULL DEFAULT ''",
+		"deleted_at": "TEXT NOT NULL DEFAULT ''", "deleted_by": "TEXT NOT NULL DEFAULT ''",
+	} {
+		if err := ensureColumn(s.db, "comments", column, definition); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_comment_history_comment ON comment_history(comment_id, edited_at)"); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_projects_team ON projects(team_id)"); err != nil {
@@ -264,7 +279,14 @@ func (s *Server) projects() ([]Project, error) {
 
 func (s *Server) projectsForUser(user User) ([]Project, error) {
 	if user.Role == "admin" {
-		return s.projects()
+		items, err := s.projects()
+		if err != nil {
+			return nil, err
+		}
+		for index := range items {
+			items[index].Comments, _ = s.projectCommentsIncludingDeleted(items[index].ID)
+		}
+		return items, nil
 	}
 	return s.projectsQuery(projectSelect+" WHERE EXISTS(SELECT 1 FROM team_members tm JOIN teams t2 ON t2.id=tm.team_id WHERE tm.team_id=p.team_id AND tm.user_id=? AND t2.active=1) ORDER BY p.rowid DESC", user.ID)
 }
@@ -294,6 +316,7 @@ func (s *Server) projectsQuery(query string, args ...any) ([]Project, error) {
 		result[index].Members, _ = s.projectMembers(result[index].ID)
 		result[index].Comments, _ = s.projectComments(result[index].ID)
 		result[index].DocumentVersions, _ = s.projectDocuments(result[index].ID)
+		result[index].DocumentIntervalMinutes = s.configuredDocumentInterval("project:" + result[index].ID + ":document_interval_minutes")
 	}
 	return result, nil
 }
@@ -309,6 +332,7 @@ func (s *Server) projectByID(id string) (Project, error) {
 	p.Members, _ = s.projectMembers(id)
 	p.Comments, _ = s.projectComments(id)
 	p.DocumentVersions, _ = s.projectDocuments(id)
+	p.DocumentIntervalMinutes = s.configuredDocumentInterval("project:" + id + ":document_interval_minutes")
 	return p, nil
 }
 
@@ -330,7 +354,20 @@ func (s *Server) projectMembers(id string) ([]string, error) {
 }
 
 func (s *Server) projectComments(id string) ([]Comment, error) {
-	rows, err := s.db.Query("SELECT id,author,initials,body,created_at,is_ai FROM comments WHERE project_id=? ORDER BY rowid", id)
+	return s.projectCommentsQuery(id, false)
+}
+
+func (s *Server) projectCommentsIncludingDeleted(id string) ([]Comment, error) {
+	return s.projectCommentsQuery(id, true)
+}
+
+func (s *Server) projectCommentsQuery(id string, includeDeleted bool) ([]Comment, error) {
+	query := "SELECT id,author,author_id,initials,body,created_at,updated_at,deleted_at,deleted_by,is_ai FROM comments WHERE project_id=?"
+	if !includeDeleted {
+		query += " AND deleted_at=''"
+	}
+	query += " ORDER BY rowid"
+	rows, err := s.db.Query(query, id)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +376,7 @@ func (s *Server) projectComments(id string) ([]Comment, error) {
 	for rows.Next() {
 		var item Comment
 		var ai bool
-		if err := rows.Scan(&item.ID, &item.Author, &item.Initials, &item.Body, &item.CreatedAt, &ai); err != nil {
+		if err := rows.Scan(&item.ID, &item.Author, &item.AuthorID, &item.Initials, &item.Body, &item.CreatedAt, &item.UpdatedAt, &item.DeletedAt, &item.DeletedBy, &ai); err != nil {
 			return nil, err
 		}
 		item.IsAI = ai
