@@ -532,6 +532,27 @@ func TestCommentOnlyQueuesAIWhenMentioned(t *testing.T) {
 	}
 }
 
+func TestProjectAgentToolsUseValidSchema(t *testing.T) {
+	encoded, err := json.Marshal(projectAgentTools())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encoded, []byte(`"required":null`)) {
+		t.Fatalf("tool schema contains null required: %s", encoded)
+	}
+	var tools []chatTool
+	if err := json.Unmarshal(encoded, &tools); err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) == 0 || tools[0].Function.Name != "project_list_files" {
+		t.Fatalf("unexpected project tools: %+v", tools)
+	}
+	required, ok := tools[0].Function.Parameters["required"].([]any)
+	if !ok || len(required) != 0 {
+		t.Fatalf("project_list_files required = %#v", tools[0].Function.Parameters["required"])
+	}
+}
+
 func TestCommentReplyAgentUsesProjectContextAndAnySearch(t *testing.T) {
 	s := testServer(t)
 	admin := testUser(t, s, "admin@example.com")

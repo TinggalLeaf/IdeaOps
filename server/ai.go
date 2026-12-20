@@ -327,6 +327,9 @@ func parseCommentReply(content string) (string, error) {
 
 func projectAgentTools() []chatTool {
 	makeTool := func(name, description string, properties map[string]any, required []string) chatTool {
+		if required == nil {
+			required = []string{}
+		}
 		tool := chatTool{Type: "function"}
 		tool.Function.Name = name
 		tool.Function.Description = description
