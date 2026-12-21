@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write # release-please 步骤里用 gh workflow run 派发 tag 构建需要
 
 concurrency:
   group: release-please
@@ -18,7 +19,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Create or update release PR
+        id: rp
         uses: googleapis/release-please-action@v4
         with:
           config-file: .release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # 合并 Release PR 后 release-please 已建好 tag/Release，但 GITHUB_TOKEN 创建的
+      # Release 不会再触发 push/release 事件，因此显式在新 tag 上派发一次构建。
+      - name: Dispatch build on the new tag
+        if: steps.rp.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run release.yml -R "${{ github.repository }}" --ref "${{ steps.rp.outputs.tag_name }}" -f version="${{ steps.rp.outputs.tag_name }}"

@@ -94,7 +94,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -103,7 +103,13 @@ jobs:
           pattern: ideaops-*
           path: release-assets
           merge-multiple: true
+      # 只上传资产、不改动 Release 元数据：GITHUB_TOKEN 对已存在的 Release 做 PATCH 会 403。
       - name: Publish ZIP assets to Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/*.zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.version }}
+        run: |
+          shopt -s nullglob
+          files=(release-assets/*.zip)
+          ((${#files[@]})) || { echo "::error::no assets found for $TAG"; exit 1; }
+          gh release upload "$TAG" "${files[@]}" --clobber
