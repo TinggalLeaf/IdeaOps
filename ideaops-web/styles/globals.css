@@ -8573,3 +8573,27 @@ select:focus {
     justify-content: flex-end;
   }
 }
+
+
+.overview-layout-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.overview-layout-toolbar > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+@media (max-width: 620px) {
+  .overview-layout-toolbar > span {
+    font-size: 11px;
+  }
+}

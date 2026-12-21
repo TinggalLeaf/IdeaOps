@@ -613,19 +613,6 @@ export function Overview({
         </div>
         <div className="overview-command-actions">
           <span className="overview-live"><i />实时数据 · {unread} 条未读</span>
-          <button
-            aria-pressed={editing}
-            className="btn btn-outline"
-            type="button"
-            onClick={() => {
-              if (editing) setLayout(savedLayout);
-              setEditing((current) => !current);
-              setDraggedPanel(null);
-            }}
-          >
-            <Icon name="edit" size={15} />
-            {editing ? "退出编辑" : "编辑布局"}
-          </button>
           {canCreate ? (
             <button className="btn btn-primary" type="button" onClick={onCreate}>
               <Icon name="plus" size={16} />
@@ -634,6 +621,26 @@ export function Overview({
           ) : null}
         </div>
       </header>
+
+      <div className="overview-layout-toolbar">
+        <span>
+          <Icon name="layers" size={14} />
+          总览卡片布局
+        </span>
+        <button
+          aria-pressed={editing}
+          className="btn btn-outline btn-sm"
+          type="button"
+          onClick={() => {
+            if (editing) setLayout(savedLayout);
+            setEditing((current) => !current);
+            setDraggedPanel(null);
+          }}
+        >
+          <Icon name="edit" size={14} />
+          {editing ? "退出编辑" : "编辑布局"}
+        </button>
+      </div>
 
       {editing ? (
         <div className="overview-editbar" role="status">
