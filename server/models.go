@@ -15,21 +15,22 @@ type Server struct {
 }
 
 type AIConfig struct {
-	Enabled        bool
-	BaseURL        string
-	APIKey         string
-	Model          string
-	Temperature    float64
-	MaxTokens      int
-	TimeoutSeconds int
-	SystemPrompt   string
-	AnalysisPrompt string
-	DocumentPrompt string
-	AutoAnalyze    bool
-	AutoDocument   bool
-	CommentReply   bool
-	SearchEnabled  bool
-	SearchAPIKey   string
+	Enabled              bool
+	BaseURL              string
+	APIKey               string
+	Model                string
+	Temperature          float64
+	MaxTokens            int
+	TimeoutSeconds       int
+	SystemPrompt         string
+	AnalysisPrompt       string
+	DocumentPrompt       string
+	DesignDocumentPrompt string
+	AutoAnalyze          bool
+	AutoDocument         bool
+	CommentReply         bool
+	SearchEnabled        bool
+	SearchAPIKey         string
 }
 
 type AISettings struct {
@@ -43,6 +44,7 @@ type AISettings struct {
 	SystemPrompt           string  `json:"systemPrompt"`
 	AnalysisPrompt         string  `json:"analysisPrompt"`
 	DocumentPrompt         string  `json:"documentPrompt"`
+	DesignDocumentPrompt   string  `json:"designDocumentPrompt"`
 	AutoAnalyze            bool    `json:"autoAnalyze"`
 	AutoDocument           bool    `json:"autoDocument"`
 	CommentReply           bool    `json:"commentReply"`
@@ -160,6 +162,7 @@ type Project struct {
 	Summary                 string            `json:"summary"`
 	Description             string            `json:"description"`
 	Status                  string            `json:"status"`
+	Phase                   string            `json:"phase"`
 	Tags                    []string          `json:"tags"`
 	Owner                   string            `json:"owner"`
 	OwnerID                 string            `json:"ownerId"`
@@ -170,6 +173,7 @@ type Project struct {
 	Members                 []string          `json:"members"`
 	Comments                []Comment         `json:"comments"`
 	DocumentVersions        []DocumentVersion `json:"documentVersions"`
+	DesignVersions          []DocumentVersion `json:"designVersions"`
 	DocumentIntervalMinutes *int              `json:"documentIntervalMinutes,omitempty"`
 }
 
@@ -268,6 +272,37 @@ const defaultDocumentPrompt = `你是负责方案落地的资深技术文档工�
 项目：{{title}}
 项目描述：{{description}}
 旧文档：
+{{oldDocument}}
+最新讨论：
+{{discussion}}`
+
+const defaultDesignDocumentPrompt = `你是负责需求评审与方案设计的资深产品架构师。把项目描述、旧设计文档与团队讨论整理为可评审、可执行的 GitHub 风格 Markdown 设计文档。项目当前处于设计阶段，文档用于团队评审与需求冻结，不写实现细节与代码。
+
+返回严格 JSON：{"content":"完整 Markdown 设计文档","summary":"一句话说明本次有依据的变化"}。
+文档按以下结构组织，结合项目实际内容取舍，不写空泛套话：
+# 项目名称
+## 一、项目概述与目标
+## 二、可行性分析
+### 市场需求与价值
+### 技术可行性
+### 成本、周期与资源
+### 主要风险与应对
+## 三、需求与功能设计
+### 功能清单（逐项标注：新增 / 修改 / 移除，含优先级与验收标准）
+### 用户场景与核心流程
+## 四、范围与非目标
+## 五、里程碑与评审节点
+## 六、待确认问题与决策记录
+
+要求：
+- 保留旧设计文档仍有效的内容，吸收讨论中明确的需求变更（新增、修改、移除的功能）与决策。
+- 功能清单使用 Markdown 表格或复选框，逐项标注变更类型；区分事实、建议与待确认项，不编造指标、排期或技术细节。
+- 讨论中出现"【新增功能】【修改功能】【移除功能】【可行性分析】"等模板意见时，优先吸收到对应章节。
+- 没有新增有效信息时保持原文结构，仅做必要整理。
+
+项目：{{title}}
+项目描述：{{description}}
+旧设计文档：
 {{oldDocument}}
 最新讨论：
 {{discussion}}`

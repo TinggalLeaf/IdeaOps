@@ -8,23 +8,24 @@ import (
 )
 
 type aiSettingsInput struct {
-	Enabled           bool    `json:"enabled"`
-	BaseURL           string  `json:"baseUrl"`
-	APIKey            string  `json:"apiKey"`
-	ClearAPIKey       bool    `json:"clearApiKey"`
-	Model             string  `json:"model"`
-	Temperature       float64 `json:"temperature"`
-	MaxTokens         int     `json:"maxTokens"`
-	TimeoutSeconds    int     `json:"timeoutSeconds"`
-	SystemPrompt      string  `json:"systemPrompt"`
-	AnalysisPrompt    string  `json:"analysisPrompt"`
-	DocumentPrompt    string  `json:"documentPrompt"`
-	AutoAnalyze       bool    `json:"autoAnalyze"`
-	AutoDocument      bool    `json:"autoDocument"`
-	CommentReply      bool    `json:"commentReply"`
-	SearchEnabled     bool    `json:"searchEnabled"`
-	SearchAPIKey      string  `json:"searchApiKey"`
-	ClearSearchAPIKey bool    `json:"clearSearchApiKey"`
+	Enabled              bool    `json:"enabled"`
+	BaseURL              string  `json:"baseUrl"`
+	APIKey               string  `json:"apiKey"`
+	ClearAPIKey          bool    `json:"clearApiKey"`
+	Model                string  `json:"model"`
+	Temperature          float64 `json:"temperature"`
+	MaxTokens            int     `json:"maxTokens"`
+	TimeoutSeconds       int     `json:"timeoutSeconds"`
+	SystemPrompt         string  `json:"systemPrompt"`
+	AnalysisPrompt       string  `json:"analysisPrompt"`
+	DocumentPrompt       string  `json:"documentPrompt"`
+	DesignDocumentPrompt string  `json:"designDocumentPrompt"`
+	AutoAnalyze          bool    `json:"autoAnalyze"`
+	AutoDocument         bool    `json:"autoDocument"`
+	CommentReply         bool    `json:"commentReply"`
+	SearchEnabled        bool    `json:"searchEnabled"`
+	SearchAPIKey         string  `json:"searchApiKey"`
+	ClearSearchAPIKey    bool    `json:"clearSearchApiKey"`
 }
 
 func (s *Server) workspaceSettings() WorkspaceSettings {
@@ -80,6 +81,9 @@ func validateAISettings(input aiSettingsInput) error {
 	if strings.TrimSpace(input.SystemPrompt) == "" || strings.TrimSpace(input.AnalysisPrompt) == "" || strings.TrimSpace(input.DocumentPrompt) == "" {
 		return fmt.Errorf("系统、分析和文档 Prompt 均不能为空")
 	}
+	if strings.TrimSpace(input.DesignDocumentPrompt) == "" {
+		return fmt.Errorf("设计文档 Prompt 不能为空")
+	}
 	if input.Enabled {
 		config := AIConfig{BaseURL: strings.TrimSpace(input.BaseURL), APIKey: input.APIKey, Model: strings.TrimSpace(input.Model)}
 		if err := validateAIConnection(config); err != nil {
@@ -118,7 +122,8 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 		"ai_model": input.Model, "ai_temperature": strconv.FormatFloat(input.Temperature, 'f', -1, 64),
 		"ai_max_tokens": strconv.Itoa(input.MaxTokens), "ai_timeout_seconds": strconv.Itoa(input.TimeoutSeconds),
 		"ai_system_prompt": input.SystemPrompt, "ai_analysis_prompt": input.AnalysisPrompt,
-		"ai_document_prompt": input.DocumentPrompt, "ai_auto_analyze": boolString(input.AutoAnalyze),
+		"ai_document_prompt": input.DocumentPrompt, "ai_design_document_prompt": input.DesignDocumentPrompt,
+		"ai_auto_analyze":  boolString(input.AutoAnalyze),
 		"ai_auto_document": boolString(input.AutoDocument), "ai_comment_reply": boolString(input.CommentReply),
 		"ai_search_enabled": boolString(input.SearchEnabled), "anysearch_api_key": searchAPIKey,
 	}
@@ -139,6 +144,7 @@ func (s *Server) configForAIInput(input aiSettingsInput) AIConfig {
 	config.MaxTokens = input.MaxTokens
 	config.TimeoutSeconds = input.TimeoutSeconds
 	config.SystemPrompt = input.SystemPrompt
+	config.DesignDocumentPrompt = input.DesignDocumentPrompt
 	if input.ClearAPIKey {
 		config.APIKey = ""
 	} else if strings.TrimSpace(input.APIKey) != "" {

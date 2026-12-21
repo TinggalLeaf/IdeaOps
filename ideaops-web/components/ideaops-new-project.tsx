@@ -20,6 +20,7 @@ export function NewProjectPage() {
   const [description, setDescription] = React.useState("");
   const [tags, setTags] = React.useState("");
   const [members, setMembers] = React.useState<string[]>([]);
+  const [phase, setPhase] = React.useState<"design" | "development">("design");
   const [loading, setLoading] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -107,6 +108,7 @@ export function NewProjectPage() {
           .map((tag) => tag.trim())
           .filter(Boolean),
         members,
+        phase,
       });
 
       window.location.href = `/project?id=${encodeURIComponent(created.id)}`;
@@ -260,6 +262,22 @@ export function NewProjectPage() {
                   value={summary}
                   onChange={(event) => setSummary(event.target.value)}
                 />
+              </section>
+              <section>
+                <label htmlFor="project-phase">项目阶段</label>
+                <select
+                  id="project-phase"
+                  value={phase}
+                  onChange={(event) =>
+                    setPhase(event.target.value as "design" | "development")
+                  }
+                >
+                  <option value="design">设计阶段（先评审设计文档）</option>
+                  <option value="development">正式项目（跳过设计流程）</option>
+                </select>
+                <small>
+                  设计阶段产出独立的设计文档，定稿后一键转入正式开发。
+                </small>
               </section>
               <section>
                 <label htmlFor="project-tags">标签</label>

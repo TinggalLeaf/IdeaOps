@@ -1,4 +1,5 @@
 export type ProjectStatus = "idea" | "analysis" | "doing" | "done" | "paused";
+export type ProjectPhase = "design" | "development";
 export type UserRole = "admin" | "member" | "guest";
 export type TeamRole = "owner" | "member" | "admin";
 
@@ -89,6 +90,7 @@ export type Project = {
   summary: string;
   description: string;
   status: ProjectStatus;
+  phase: ProjectPhase;
   tags: string[];
   owner: string;
   ownerId: string;
@@ -99,6 +101,7 @@ export type Project = {
   members: string[];
   comments: Comment[];
   documentVersions: DocumentVersion[];
+  designVersions: DocumentVersion[];
   documentIntervalMinutes?: number | null;
 };
 
@@ -141,6 +144,7 @@ export type AISettings = {
   systemPrompt: string;
   analysisPrompt: string;
   documentPrompt: string;
+  designDocumentPrompt: string;
   autoAnalyze: boolean;
   autoDocument: boolean;
   commentReply: boolean;

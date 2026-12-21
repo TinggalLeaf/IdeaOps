@@ -4,8 +4,8 @@ import type { AppState, Project, ProjectStatus } from "./ideaops-types";
 
 import * as React from "react";
 
-import { STATUS_META, STATUS_ORDER } from "./ideaops-data";
-import { ConfirmProjectDelete } from "./ideaops-project-detail";
+import { PHASE_META, STATUS_META, STATUS_ORDER } from "./ideaops-data";
+import { ConfirmProjectDelete, Modal } from "./ideaops-project-detail";
 import { ThemeToggle } from "./ideaops-shell";
 import {
   Avatar,
@@ -38,6 +38,30 @@ export function ProjectPage() {
   const [editingComment, setEditingComment] = React.useState("");
   const [editBody, setEditBody] = React.useState("");
   const [confirmProject, setConfirmProject] = React.useState(false);
+  const [confirmGraduate, setConfirmGraduate] = React.useState(false);
+  const [designIndex, setDesignIndex] = React.useState(0);
+  const [editingDesign, setEditingDesign] = React.useState(false);
+  const [designDraft, setDesignDraft] = React.useState("");
+
+  const DESIGN_COMMENT_TEMPLATES = [
+    {
+      label: "新增功能",
+      text: "【新增功能】\n- 功能名称：\n- 使用场景：\n- 验收标准：\n",
+    },
+    {
+      label: "修改功能",
+      text: "【修改功能】\n- 功能名称：\n- 当前问题：\n- 期望调整：\n",
+    },
+    {
+      label: "移除功能",
+      text: "【移除功能】\n- 功能名称：\n- 移除原因：\n",
+    },
+    {
+      label: "可行性分析",
+      text: "【可行性分析】\n- 技术可行性：\n- 成本与周期：\n- 主要风险：\n",
+    },
+    { label: "询问 AI", text: "@AI " },
+  ];
 
   const leave = React.useCallback(() => {
     clearSession();
@@ -165,6 +189,40 @@ export function ProjectPage() {
       setNotice("项目文档已生成");
     });
 
+  const generateDesignDocument = () =>
+    perform("design-document", async () => {
+      const queued = await api.generateDesignDocument(projectID);
+
+      await waitForJob(queued.jobId);
+      setDesignIndex(0);
+      await refresh();
+      setNotice("设计文档已更新");
+    });
+
+  const saveDesignDocument = () =>
+    perform("design-save", async () => {
+      if (!designDraft.trim()) return;
+      await api.saveDesignDocument(
+        projectID,
+        designDraft.trim(),
+        "手动编辑设计文档",
+      );
+      setEditingDesign(false);
+      setDesignIndex(0);
+      await refresh();
+      setNotice("设计文档已保存");
+    });
+
+  const graduate = () =>
+    perform("graduate", async () => {
+      const updated = await api.graduateProject(projectID);
+
+      setProject(updated);
+      setConfirmGraduate(false);
+      setEditingDesign(false);
+      setNotice("项目已转入正式开发，定稿设计文档已迁移为项目文档");
+    });
+
   const deleteComment = (commentID: string) =>
     perform(`comment-${commentID}`, async () => {
       await api.deleteComment(projectID, commentID);
@@ -225,6 +283,12 @@ export function ProjectPage() {
   const isTeamOwner = teamRole === "owner";
   const canEdit = isAdmin || Boolean(teamRole);
   const canDelete = isAdmin || isTeamOwner || project.ownerId === current.id;
+  const isDesign = project.phase === "design";
+  const designVersions = project.designVersions ?? [];
+  const designVersion =
+    designVersions.length > 0
+      ? designVersions[Math.min(designIndex, designVersions.length - 1)]
+      : undefined;
 
   return (
     <div className="issue-page">
@@ -284,6 +348,9 @@ export function ProjectPage() {
           <div>
             <div className="issue-status-row">
               <StageBadge status={project.status} />
+              <span className={`phase-badge phase-${project.phase}`}>
+                {PHASE_META[project.phase].label}
+              </span>
               <span className="issue-number">
                 #{projectCode(project.id).replace("IDEA-", "")}
               </span>
@@ -316,6 +383,17 @@ export function ProjectPage() {
             </div>
           </div>
           <div className="issue-hero-actions">
+            {isDesign && canDelete ? (
+              <button
+                className="btn btn-primary"
+                disabled={Boolean(busy)}
+                type="button"
+                onClick={() => setConfirmGraduate(true)}
+              >
+                <Icon name="check" size={16} />
+                {busy === "graduate" ? "处理中…" : "转入正式开发"}
+              </button>
+            ) : null}
             <button
               className="btn btn-outline"
               disabled={!canEdit || Boolean(busy)}
@@ -347,10 +425,110 @@ export function ProjectPage() {
 
         <div className="issue-layout">
           <div className="issue-main">
+            {isDesign ? (
+              <section className="issue-design-doc">
+                <div className="issue-section-head">
+                  <div>
+                    <h2>设计文档</h2>
+                    <p>
+                      {designVersions.length} 个版本 ·
+                      团队在设计阶段评审可行性、提交功能增删改需求，AI
+                      会根据讨论自动更新本文档
+                    </p>
+                  </div>
+                  <div className="panel-tools">
+                    {designVersions.length > 1 ? (
+                      <select
+                        aria-label="选择设计文档版本"
+                        value={Math.min(designIndex, designVersions.length - 1)}
+                        onChange={(event) =>
+                          setDesignIndex(Number(event.target.value))
+                        }
+                      >
+                        {designVersions.map((item, index) => (
+                          <option key={item.id} value={index}>
+                            {item.label} · {item.createdAt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                    <button
+                      className="btn btn-outline btn-sm"
+                      disabled={!canEdit || Boolean(busy)}
+                      type="button"
+                      onClick={() => {
+                        setDesignDraft(designVersion?.content ?? "");
+                        setEditingDesign(true);
+                      }}
+                    >
+                      <Icon name="edit" size={14} />
+                      编辑
+                    </button>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      disabled={!canEdit || Boolean(busy)}
+                      type="button"
+                      onClick={generateDesignDocument}
+                    >
+                      <Icon name="spark" size={14} />
+                      {busy === "design-document"
+                        ? "更新中…"
+                        : "AI 更新设计文档"}
+                    </button>
+                  </div>
+                </div>
+                {editingDesign ? (
+                  <div className="comment-edit-panel">
+                    <MarkdownComposer
+                      label="编辑设计文档"
+                      placeholder="维护可行性分析、需求与功能设计…"
+                      rows={14}
+                      value={designDraft}
+                      onChange={setDesignDraft}
+                    />
+                    <div className="comment-edit-actions">
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        type="button"
+                        onClick={() => setEditingDesign(false)}
+                      >
+                        取消
+                      </button>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        disabled={!designDraft.trim() || busy === "design-save"}
+                        type="button"
+                        onClick={() => void saveDesignDocument()}
+                      >
+                        保存为新版本
+                      </button>
+                    </div>
+                  </div>
+                ) : designVersion ? (
+                  <div className="issue-post-body">
+                    <p className="design-doc-meta">
+                      {designVersion.label} · {designVersion.author} ·{" "}
+                      {designVersion.createdAt} · {designVersion.changeSummary}
+                    </p>
+                    <MarkdownView content={designVersion.content} />
+                  </div>
+                ) : (
+                  <div className="issue-empty">
+                    <Icon name="file" size={22} />
+                    <strong>还没有设计文档</strong>
+                    <span>
+                      先在下方用模板提交需求与可行性意见，再点击「AI
+                      更新设计文档」生成首版；也可以直接手动编辑。
+                    </span>
+                  </div>
+                )}
+              </section>
+            ) : null}
+
             <RepositoryBrowser
               canEdit={canEdit}
-              onChange={refresh}
               project={project}
+              onChange={refresh}
             />
 
             <section className="issue-discussion">
@@ -373,7 +551,9 @@ export function ProjectPage() {
                   const canEditComment =
                     !item.deletedAt && (isAdmin || ownComment);
                   const canDeleteComment =
-                    canEditComment || (isTeamOwner && item.isAI && !item.deletedAt);
+                    canEditComment ||
+                    (isTeamOwner && item.isAI && !item.deletedAt);
+
                   return (
                     <article
                       key={item.id}
@@ -383,7 +563,9 @@ export function ProjectPage() {
                         <Avatar initials={item.initials} name={item.author} />
                         <div>
                           <strong>{item.author}</strong>
-                          <span>{item.isAI ? "AI 生成的回复" : "项目讨论"}</span>
+                          <span>
+                            {item.isAI ? "AI 生成的回复" : "项目讨论"}
+                          </span>
                         </div>
                         {item.isAI ? (
                           <span className="ai-badge">
@@ -401,7 +583,9 @@ export function ProjectPage() {
                           </button>
                         ) : null}
                         {item.deletedAt ? (
-                          <span className="comment-deleted-badge">🗑️ 已删除</span>
+                          <span className="comment-deleted-badge">
+                            🗑️ 已删除
+                          </span>
                         ) : null}
                         <time>{item.createdAt}</time>
                         <button
@@ -441,7 +625,8 @@ export function ProjectPage() {
                       </header>
                       {item.deletedAt ? (
                         <p className="comment-delete-meta">
-                          由 {item.deletedBy} 于 {item.deletedAt} 删除，仅管理员可见。
+                          由 {item.deletedBy} 于 {item.deletedAt}{" "}
+                          删除，仅管理员可见。
                         </p>
                       ) : null}
                       {editingComment === item.id ? (
@@ -463,7 +648,10 @@ export function ProjectPage() {
                             </button>
                             <button
                               className="btn btn-primary btn-sm"
-                              disabled={!editBody.trim() || busy === `comment-${item.id}`}
+                              disabled={
+                                !editBody.trim() ||
+                                busy === `comment-${item.id}`
+                              }
                               type="button"
                               onClick={() => void saveComment(item.id)}
                             >
@@ -478,7 +666,9 @@ export function ProjectPage() {
                       )}
                       {confirmComment === item.id ? (
                         <div className="comment-delete-confirm" role="alert">
-                          <span>确认删除这条评论？删除后仅管理员可见，修改历史会保留。</span>
+                          <span>
+                            确认删除这条评论？删除后仅管理员可见，修改历史会保留。
+                          </span>
                           <button
                             className="btn btn-ghost btn-sm"
                             type="button"
@@ -492,7 +682,9 @@ export function ProjectPage() {
                             type="button"
                             onClick={() => void deleteComment(item.id)}
                           >
-                            {busy === `comment-${item.id}` ? "删除中…" : "确认删除"}
+                            {busy === `comment-${item.id}`
+                              ? "删除中…"
+                              : "确认删除"}
                           </button>
                         </div>
                       ) : null}
@@ -513,6 +705,27 @@ export function ProjectPage() {
               <Avatar initials={current.initials} name={current.name} />
               <div>
                 <label htmlFor="issue-comment">添加评论</label>
+                {isDesign ? (
+                  <div className="template-row">
+                    <span>评审模板：</span>
+                    {DESIGN_COMMENT_TEMPLATES.map((template) => (
+                      <button
+                        key={template.label}
+                        className="btn btn-ghost btn-sm"
+                        type="button"
+                        onClick={() =>
+                          setComment((currentText) =>
+                            currentText && !currentText.endsWith("\n")
+                              ? `${currentText}\n${template.text}`
+                              : currentText + template.text,
+                          )
+                        }
+                      >
+                        {template.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 <MarkdownComposer
                   id="issue-comment"
                   label="添加评论"
@@ -537,6 +750,19 @@ export function ProjectPage() {
           </div>
 
           <aside className="issue-sidebar">
+            <section className="issue-side-section">
+              <h2>项目阶段</h2>
+              <div className="issue-score">
+                <span className={`phase-badge phase-${project.phase}`}>
+                  {PHASE_META[project.phase].label}
+                </span>
+              </div>
+              <p className="issue-doc-count">
+                {isDesign
+                  ? "设计定稿后由负责人确认转入正式开发。"
+                  : "设计文档已锁定，正式项目文档持续演进。"}
+              </p>
+            </section>
             <section className="issue-side-section">
               <h2>项目状态</h2>
               <select
@@ -627,6 +853,59 @@ export function ProjectPage() {
           projectId={projectID}
           onClose={() => setHistoryComment("")}
         />
+      ) : null}
+      {confirmGraduate ? (
+        <Modal
+          className="modal confirm-modal"
+          onClose={() => setConfirmGraduate(false)}
+        >
+          <div className="confirm-content">
+            <span className="confirm-icon">
+              <Icon name="check" size={22} />
+            </span>
+            <div>
+              <span className="section-kicker">设计定稿</span>
+              <h2>将「{project.title}」转入正式开发？</h2>
+            </div>
+            <p>
+              确认后进入正式开发：设计文档锁定，最新设计版本会迁移为首个正式项目文档，
+              之后的讨论用于更新项目工程文档。
+            </p>
+            <dl className="confirm-stats">
+              <div>
+                <dt>设计版本</dt>
+                <dd>{designVersions.length} 个</dd>
+              </div>
+              <div>
+                <dt>讨论</dt>
+                <dd>{project.comments.length} 条</dd>
+              </div>
+              <div>
+                <dt>项目成员</dt>
+                <dd>{project.members.length} 人</dd>
+              </div>
+            </dl>
+            <div className="modal-actions">
+              <button
+                className="btn btn-ghost"
+                disabled={Boolean(busy)}
+                type="button"
+                onClick={() => setConfirmGraduate(false)}
+              >
+                取消
+              </button>
+              <button
+                className="btn btn-primary"
+                disabled={Boolean(busy)}
+                type="button"
+                onClick={() => void graduate()}
+              >
+                <Icon name="check" size={15} />
+                {busy === "graduate" ? "正在转入…" : "确认转入正式开发"}
+              </button>
+            </div>
+          </div>
+        </Modal>
       ) : null}
       {confirmProject ? (
         <ConfirmProjectDelete

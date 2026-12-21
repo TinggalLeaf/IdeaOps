@@ -95,6 +95,7 @@ export const api = {
     description?: string;
     tags: string[];
     members?: string[];
+    phase?: "design" | "development";
   }) {
     return request<{ id: string; aiStatus: string; jobId?: string }>(
       "/projects",
@@ -145,10 +146,10 @@ export const api = {
   },
 
   saveProjectFile(projectId: string, path: string, content: string) {
-    return request<RepositoryFile>(
-      `/projects/${projectId}/files/content`,
-      { method: "PUT", body: JSON.stringify({ path, content }) },
-    );
+    return request<RepositoryFile>(`/projects/${projectId}/files/content`, {
+      method: "PUT",
+      body: JSON.stringify({ path, content }),
+    });
   },
 
   createProjectPath(
@@ -214,6 +215,28 @@ export const api = {
         method: "POST",
       },
     );
+  },
+
+  generateDesignDocument(id: string) {
+    return request<{ status: string; jobId: string }>(
+      `/projects/${id}/design/generate`,
+      {
+        method: "POST",
+      },
+    );
+  },
+
+  saveDesignDocument(id: string, content: string, changeSummary: string) {
+    return request<DocumentVersion>(`/projects/${id}/design`, {
+      method: "POST",
+      body: JSON.stringify({ content, changeSummary }),
+    });
+  },
+
+  graduateProject(id: string) {
+    return request<Project>(`/projects/${id}/graduate`, {
+      method: "POST",
+    });
   },
 
   saveDocument(id: string, content: string, changeSummary: string) {

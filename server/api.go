@@ -139,6 +139,10 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 			s.analyzeProject(w, r, id)
 		case "documents":
 			s.createDocument(w, r, id)
+		case "design":
+			s.createDesignDocument(w, r, id)
+		case "graduate":
+			s.graduateProject(w, r, id)
 		default:
 			writeError(w, http.StatusNotFound, "接口不存在")
 		}
@@ -163,6 +167,10 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 		s.generateDocument(w, r, id)
 		return
 	}
+	if len(parts) == 5 && parts[3] == "design" && parts[4] == "generate" && r.Method == http.MethodPost {
+		s.generateDocument(w, r, id)
+		return
+	}
 	writeError(w, http.StatusNotFound, "接口不存在")
 }
 
@@ -174,6 +182,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		Description string   `json:"description"`
 		Tags        []string `json:"tags"`
 		Members     []string `json:"members"`
+		Phase       string   `json:"phase"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -223,7 +232,11 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		aiLabel = "AI 分析排队中"
 	}
 	id := fmt.Sprintf("p-%d", time.Now().UnixNano())
-	_, err = s.db.Exec("INSERT INTO projects(id,team_id,title,summary,description,status,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", id, input.TeamID, input.Title, input.Summary, input.Description, "idea", strings.Join(input.Tags, ","), current.Name, current.ID, current.Initials, "刚刚", 0, aiLabel)
+	phase := strings.TrimSpace(input.Phase)
+	if phase != "development" {
+		phase = "design"
+	}
+	_, err = s.db.Exec("INSERT INTO projects(id,team_id,title,summary,description,status,phase,tags,owner,owner_id,owner_initials,updated_at,ai_score,ai_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, input.TeamID, input.Title, input.Summary, input.Description, "idea", phase, strings.Join(input.Tags, ","), current.Name, current.ID, current.Initials, "刚刚", 0, aiLabel)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -377,6 +390,8 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	s.audit(current.Name, "project.delete", id, project.Title)
+	s.addNotification("项目已删除", project.Title+" · 由 "+current.Name+" 删除", "status", false)
+	_ = s.sendProjectDeletedWebhook(project, current.Name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -475,6 +490,91 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request, id strin
 	_, _ = s.db.Exec("UPDATE projects SET updated_at=? WHERE id=?", "刚刚", id)
 	s.audit(current.Name, "document.save", id, version.Label)
 	writeJSON(w, http.StatusCreated, version)
+}
+
+func (s *Server) createDesignDocument(w http.ResponseWriter, r *http.Request, id string) {
+	project, err := s.projectByID(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "项目不存在")
+		return
+	}
+	if project.Phase != "design" {
+		writeError(w, http.StatusBadRequest, "项目已转入正式开发，设计文档已锁定")
+		return
+	}
+	if !s.canEditProject(r, project) {
+		writeError(w, http.StatusForbidden, "只能编辑自己参与的项目设计文档")
+		return
+	}
+	var input struct {
+		Content       string `json:"content"`
+		ChangeSummary string `json:"changeSummary"`
+	}
+	if !decodeJSON(w, r, &input) || strings.TrimSpace(input.Content) == "" {
+		return
+	}
+	current, _ := s.currentUser(r)
+	var count int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM design_versions WHERE project_id=?", id).Scan(&count)
+	version := DocumentVersion{ID: fmt.Sprintf("v-%d", time.Now().UnixNano()), Label: fmt.Sprintf("d0.%d", count+1), CreatedAt: "刚刚", Author: current.Name, Content: input.Content, ChangeSummary: coalesce(input.ChangeSummary, "手动编辑设计文档")}
+	_, err = s.db.Exec("INSERT INTO design_versions(id,project_id,label,created_at,author,content,change_summary,source_comment_count) VALUES(?,?,?,?,?,?,?,0)", version.ID, id, version.Label, version.CreatedAt, version.Author, version.Content, version.ChangeSummary)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = s.db.Exec("UPDATE projects SET updated_at=? WHERE id=?", "刚刚", id)
+	s.audit(current.Name, "design.save", id, version.Label)
+	_ = s.sendProjectDesignDocumentWebhook(project, version)
+	writeJSON(w, http.StatusCreated, version)
+}
+
+func (s *Server) graduateProject(w http.ResponseWriter, r *http.Request, id string) {
+	project, err := s.projectByID(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "项目不存在")
+		return
+	}
+	current, err := s.currentUser(r)
+	if err != nil || !s.canManageProject(current, project) {
+		writeError(w, http.StatusForbidden, "仅管理员、项目创建者或团队负责人可以转入正式开发")
+		return
+	}
+	if project.Phase != "design" {
+		writeError(w, http.StatusBadRequest, "项目已处于正式开发阶段")
+		return
+	}
+	nextStatus := project.Status
+	if nextStatus == "idea" || nextStatus == "analysis" {
+		nextStatus = "doing"
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("UPDATE projects SET phase='development',status=?,updated_at=? WHERE id=?", nextStatus, "刚刚", id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// 将定稿设计文档迁移为首个正式项目文档，保留完整设计演进历史。
+	if len(project.DocumentVersions) == 0 && len(project.DesignVersions) > 0 {
+		design := project.DesignVersions[0]
+		version := DocumentVersion{ID: fmt.Sprintf("v-%d", time.Now().UnixNano()), Label: "v0.1", CreatedAt: "刚刚", Author: current.Name, Content: design.Content, ChangeSummary: "由设计文档转入正式开发"}
+		if _, err := tx.Exec("INSERT INTO document_versions(id,project_id,label,created_at,author,content,change_summary,source_comment_count) VALUES(?,?,?,?,?,?,?,0)", version.ID, id, version.Label, version.CreatedAt, version.Author, version.Content, version.ChangeSummary); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(current.Name, "project.graduate", id, project.Title)
+	s.addNotification("项目转入正式开发", project.Title+" · "+current.Name+" 确认了设计定稿", "status", false, id)
+	_ = s.sendProjectGraduatedWebhook(project, current.Name)
+	updated, _ := s.projectByID(id)
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) generateDocument(w http.ResponseWriter, r *http.Request, id string) {

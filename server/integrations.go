@@ -140,6 +140,32 @@ func (s *Server) sendProjectDocumentWebhook(project Project, version DocumentVer
 	}, strings.TrimSpace(version.ChangeSummary))
 }
 
+func (s *Server) sendProjectDesignDocumentWebhook(project Project, version DocumentVersion) error {
+	return s.sendProjectEvent("design_update", project, wecomCardInput{
+		Title: "设计文档更新", Summary: version.ChangeSummary,
+		Emphasis: &wecomEmphasis{Title: version.Label, Desc: "设计文档新版本"},
+		Fields:   []wecomField{{KeyName: "作者", Value: version.Author}},
+	}, strings.TrimSpace(version.ChangeSummary))
+}
+
+func (s *Server) sendProjectGraduatedWebhook(project Project, actor string) error {
+	body := fmt.Sprintf("## 操作\n**%s** 确认设计定稿，项目转入正式开发，设计文档已锁定。\n\n`%s`", webhookEscape(actor), projectCodeForWebhook(project.ID))
+	return s.sendProjectEvent("project_graduate", project, wecomCardInput{
+		Title: "项目转入正式开发", Summary: project.Summary,
+		Emphasis: &wecomEmphasis{Title: "正式开发", Desc: "设计阶段已完成"},
+		Fields:   []wecomField{{KeyName: "确认人", Value: actor}},
+	}, body)
+}
+
+func (s *Server) sendProjectDeletedWebhook(project Project, actor string) error {
+	body := fmt.Sprintf("## 操作\n**%s** 删除了该项目，讨论、文档与任务记录已一并清除。\n\n`%s`", webhookEscape(actor), projectCodeForWebhook(project.ID))
+	return s.sendProjectEvent("project_delete", project, wecomCardInput{
+		Title: "项目已删除", Summary: project.Summary,
+		Emphasis: &wecomEmphasis{Title: "DELETED", Desc: "项目已删除"},
+		Fields:   []wecomField{{KeyName: "操作人", Value: actor}},
+	}, body)
+}
+
 func projectStatusLabel(status string) string {
 	return map[string]string{
 		"idea": "想法", "analysis": "分析中", "doing": "开发中", "done": "已完成", "paused": "已暂停",

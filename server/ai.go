@@ -65,21 +65,22 @@ func (s *Server) aiConfig() AIConfig {
 	maxTokens, _ := strconv.Atoi(s.setting("ai_max_tokens"))
 	timeoutSeconds, _ := strconv.Atoi(s.setting("ai_timeout_seconds"))
 	return AIConfig{
-		Enabled:        s.setting("ai_enabled") == "1",
-		BaseURL:        strings.TrimSpace(s.setting("ai_base_url")),
-		APIKey:         s.setting("ai_api_key"),
-		Model:          strings.TrimSpace(s.setting("ai_model")),
-		Temperature:    temperature,
-		MaxTokens:      max(128, min(32768, maxTokens)),
-		TimeoutSeconds: max(5, min(180, timeoutSeconds)),
-		SystemPrompt:   s.setting("ai_system_prompt"),
-		AnalysisPrompt: s.setting("ai_analysis_prompt"),
-		DocumentPrompt: s.setting("ai_document_prompt"),
-		AutoAnalyze:    s.setting("ai_auto_analyze") == "1",
-		AutoDocument:   s.setting("ai_auto_document") == "1",
-		CommentReply:   s.setting("ai_comment_reply") == "1",
-		SearchEnabled:  s.setting("ai_search_enabled") == "1",
-		SearchAPIKey:   s.setting("anysearch_api_key"),
+		Enabled:              s.setting("ai_enabled") == "1",
+		BaseURL:              strings.TrimSpace(s.setting("ai_base_url")),
+		APIKey:               s.setting("ai_api_key"),
+		Model:                strings.TrimSpace(s.setting("ai_model")),
+		Temperature:          temperature,
+		MaxTokens:            max(128, min(32768, maxTokens)),
+		TimeoutSeconds:       max(5, min(180, timeoutSeconds)),
+		SystemPrompt:         s.setting("ai_system_prompt"),
+		AnalysisPrompt:       s.setting("ai_analysis_prompt"),
+		DocumentPrompt:       s.setting("ai_document_prompt"),
+		DesignDocumentPrompt: s.setting("ai_design_document_prompt"),
+		AutoAnalyze:          s.setting("ai_auto_analyze") == "1",
+		AutoDocument:         s.setting("ai_auto_document") == "1",
+		CommentReply:         s.setting("ai_comment_reply") == "1",
+		SearchEnabled:        s.setting("ai_search_enabled") == "1",
+		SearchAPIKey:         s.setting("anysearch_api_key"),
 	}
 }
 
@@ -89,7 +90,8 @@ func publicAISettings(config AIConfig) AISettings {
 		Model: config.Model, Temperature: config.Temperature, MaxTokens: config.MaxTokens,
 		TimeoutSeconds: config.TimeoutSeconds, SystemPrompt: config.SystemPrompt,
 		AnalysisPrompt: config.AnalysisPrompt, DocumentPrompt: config.DocumentPrompt,
-		AutoAnalyze: config.AutoAnalyze, AutoDocument: config.AutoDocument, CommentReply: config.CommentReply,
+		DesignDocumentPrompt: config.DesignDocumentPrompt,
+		AutoAnalyze:          config.AutoAnalyze, AutoDocument: config.AutoDocument, CommentReply: config.CommentReply,
 		SearchEnabled: config.SearchEnabled, SearchAPIKeyConfigured: config.SearchAPIKey != "",
 	}
 }
@@ -484,16 +486,34 @@ func (s *Server) requestAnalysis(project Project) (aiAnalysis, error) {
 	return result, nil
 }
 
+// generateDocumentForProject 按项目阶段生成文档：设计阶段产出设计文档，
+// 转入正式开发后产出项目工程文档，两个版本序列彼此独立。
 func (s *Server) generateDocumentForProject(projectID string, force bool) (DocumentVersion, bool, error) {
 	project, err := s.projectByID(projectID)
 	if err != nil {
 		return DocumentVersion{}, false, err
 	}
+	config := s.aiConfig()
+	design := project.Phase == "design"
+	table := "document_versions"
+	labelPrefix := "v0."
+	repositoryPath := "docs/ARCHITECTURE.md"
+	prompt := config.DocumentPrompt
+	if design {
+		table = "design_versions"
+		labelPrefix = "d0."
+		repositoryPath = "docs/DESIGN.md"
+		prompt = coalesce(strings.TrimSpace(config.DesignDocumentPrompt), defaultDesignDocumentPrompt)
+	}
+	versions := project.DocumentVersions
+	if design {
+		versions = project.DesignVersions
+	}
 	var sourceCount int
 	var oldContent string
-	if len(project.DocumentVersions) > 0 {
-		oldContent = project.DocumentVersions[0].Content
-		_ = s.db.QueryRow("SELECT source_comment_count FROM document_versions WHERE project_id=? ORDER BY rowid DESC LIMIT 1", projectID).Scan(&sourceCount)
+	if len(versions) > 0 {
+		oldContent = versions[0].Content
+		_ = s.db.QueryRow("SELECT source_comment_count FROM "+table+" WHERE project_id=? ORDER BY rowid DESC LIMIT 1", projectID).Scan(&sourceCount)
 	}
 	if !force && len(project.Comments) <= sourceCount {
 		return DocumentVersion{}, false, nil
@@ -505,23 +525,31 @@ func (s *Server) generateDocumentForProject(projectID string, force bool) (Docum
 	if sourceCount > 0 && sourceCount < len(project.Comments) {
 		newComments = project.Comments[sourceCount:]
 	}
-	document, err := s.requestDocument(project, oldContent, newComments)
+	document, err := s.requestDocument(project, oldContent, newComments, prompt)
 	if err != nil {
 		return DocumentVersion{}, false, err
 	}
-	count := len(project.DocumentVersions)
+	count := len(versions)
 	version := DocumentVersion{
-		ID: fmt.Sprintf("v-%d", time.Now().UnixNano()), Label: fmt.Sprintf("v0.%d", count+1),
+		ID: fmt.Sprintf("v-%d", time.Now().UnixNano()), Label: fmt.Sprintf("%s%d", labelPrefix, count+1),
 		CreatedAt: "刚刚", Author: "AI 助手", Content: document.Content, ChangeSummary: document.Summary,
 	}
-	if _, err := s.db.Exec("INSERT INTO document_versions(id,project_id,label,created_at,author,content,change_summary,source_comment_count) VALUES(?,?,?,?,?,?,?,?)", version.ID, projectID, version.Label, version.CreatedAt, version.Author, version.Content, version.ChangeSummary, len(project.Comments)); err != nil {
+	if _, err := s.db.Exec("INSERT INTO "+table+"(id,project_id,label,created_at,author,content,change_summary,source_comment_count) VALUES(?,?,?,?,?,?,?,?)", version.ID, projectID, version.Label, version.CreatedAt, version.Author, version.Content, version.ChangeSummary, len(project.Comments)); err != nil {
 		return DocumentVersion{}, false, err
 	}
 	_, _ = s.db.Exec("UPDATE projects SET updated_at=? WHERE id=?", "刚刚", projectID)
-	s.addNotification("项目文档已更新", fmt.Sprintf("%s · %s", project.Title, version.Label), "document", false, projectID)
+	notificationTitle := "项目文档已更新"
+	if design {
+		notificationTitle = "设计文档已更新"
+	}
+	s.addNotification(notificationTitle, fmt.Sprintf("%s · %s", project.Title, version.Label), "document", false, projectID)
 	s.audit("AI 助手", "document.generate", projectID, version.Label+" · "+version.ChangeSummary)
-	_, _ = s.writeRepositoryPath(project, "AI 助手", "docs/ARCHITECTURE.md", document.Content, "file")
-	_ = s.sendProjectDocumentWebhook(project, version)
+	_, _ = s.writeRepositoryPath(project, "AI 助手", repositoryPath, document.Content, "file")
+	if design {
+		_ = s.sendProjectDesignDocumentWebhook(project, version)
+	} else {
+		_ = s.sendProjectDocumentWebhook(project, version)
+	}
 	return version, true, nil
 }
 
@@ -540,7 +568,7 @@ func (s *Server) generateDocumentAsync(projectID string) {
 	s.finishAIJob(jobID, err)
 }
 
-func (s *Server) requestDocument(project Project, oldContent string, comments []Comment) (aiDocument, error) {
+func (s *Server) requestDocument(project Project, oldContent string, comments []Comment, promptTemplate string) (aiDocument, error) {
 	config := s.aiConfig()
 	if !config.Enabled {
 		return aiDocument{}, fmt.Errorf("AI 服务未启用，请由管理员在设置中配置")
@@ -552,7 +580,7 @@ func (s *Server) requestDocument(project Project, oldContent string, comments []
 	for _, comment := range comments {
 		fmt.Fprintf(&discussion, "%s：%s\n", comment.Author, comment.Body)
 	}
-	prompt := renderPrompt(config.DocumentPrompt, map[string]string{
+	prompt := renderPrompt(promptTemplate, map[string]string{
 		"title": project.Title, "description": project.Description,
 		"oldDocument": oldContent, "discussion": discussion.String(),
 	}) + "\n只返回符合上述结构的 JSON。"

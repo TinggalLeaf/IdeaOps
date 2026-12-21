@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS comment_history (
   body TEXT NOT NULL, edited_at TEXT NOT NULL, edited_by TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS document_versions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, author TEXT NOT NULL, content TEXT NOT NULL, change_summary TEXT NOT NULL, source_comment_count INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS design_versions (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL,
+  author TEXT NOT NULL, content TEXT NOT NULL, change_summary TEXT NOT NULL, source_comment_count INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS project_files (
   project_id TEXT NOT NULL, path TEXT NOT NULL, type TEXT NOT NULL,
   content TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, updated_by TEXT NOT NULL,
@@ -99,6 +103,16 @@ CREATE INDEX IF NOT EXISTS idx_project_files_project ON project_files(project_id
 		return err
 	}
 	if err := ensureColumn(s.db, "document_versions", "source_comment_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	// 既有数据默认视为已进入正式开发；新项目由 createProject 显式写入 design。
+	if err := ensureColumn(s.db, "projects", "phase", "TEXT NOT NULL DEFAULT 'development'"); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec("UPDATE projects SET phase='development' WHERE phase NOT IN ('design','development')"); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_design_versions_project ON design_versions(project_id, created_at DESC)"); err != nil {
 		return err
 	}
 	if err := ensureColumn(s.db, "notifications", "user_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
@@ -216,7 +230,7 @@ func (s *Server) ensureDefaultSettings() error {
 		"webhook_url":                 "",
 		"webhook_app_url":             envOr("IDEAOPS_PUBLIC_URL", ""),
 		"webhook_enabled":             "1",
-		"webhook_events":              "new_idea,document_update,status_change",
+		"webhook_events":              "new_idea,document_update,status_change,design_update,project_graduate,project_delete",
 		"ai_enabled":                  boolString(aiEnabled),
 		"ai_base_url":                 os.Getenv("AI_API_URL"),
 		"ai_api_key":                  os.Getenv("AI_API_KEY"),
@@ -227,6 +241,7 @@ func (s *Server) ensureDefaultSettings() error {
 		"ai_system_prompt":            defaultSystemPrompt,
 		"ai_analysis_prompt":          defaultAnalysisPrompt,
 		"ai_document_prompt":          defaultDocumentPrompt,
+		"ai_design_document_prompt":   defaultDesignDocumentPrompt,
 		"ai_auto_analyze":             envOr("AI_AUTO_ANALYZE", "0"),
 		"ai_auto_document":            envOr("AI_AUTO_DOCUMENT", "0"),
 		"ai_comment_reply":            envOr("AI_COMMENT_REPLY", "1"),
@@ -271,7 +286,7 @@ func (s *Server) userByEmail(email string) (User, error) {
 	return user, err
 }
 
-const projectSelect = `SELECT p.id,p.team_id,COALESCE(t.name,''),p.title,p.summary,p.description,p.status,p.tags,p.owner,p.owner_id,p.owner_initials,p.updated_at,p.ai_score,p.ai_label FROM projects p LEFT JOIN teams t ON t.id=p.team_id`
+const projectSelect = `SELECT p.id,p.team_id,COALESCE(t.name,''),p.title,p.summary,p.description,p.status,p.phase,p.tags,p.owner,p.owner_id,p.owner_initials,p.updated_at,p.ai_score,p.ai_label FROM projects p LEFT JOIN teams t ON t.id=p.team_id`
 
 func (s *Server) projects() ([]Project, error) {
 	return s.projectsQuery(projectSelect + " ORDER BY p.rowid DESC")
@@ -300,7 +315,7 @@ func (s *Server) projectsQuery(query string, args ...any) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var tags string
-		if err := rows.Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
+		if err := rows.Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &p.Phase, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -316,6 +331,7 @@ func (s *Server) projectsQuery(query string, args ...any) ([]Project, error) {
 		result[index].Members, _ = s.projectMembers(result[index].ID)
 		result[index].Comments, _ = s.projectComments(result[index].ID)
 		result[index].DocumentVersions, _ = s.projectDocuments(result[index].ID)
+		result[index].DesignVersions, _ = s.projectDesignDocuments(result[index].ID)
 		result[index].DocumentIntervalMinutes = s.configuredDocumentInterval("project:" + result[index].ID + ":document_interval_minutes")
 	}
 	return result, nil
@@ -324,7 +340,7 @@ func (s *Server) projectsQuery(query string, args ...any) ([]Project, error) {
 func (s *Server) projectByID(id string) (Project, error) {
 	var p Project
 	var tags string
-	err := s.db.QueryRow(projectSelect+" WHERE p.id=?", id).Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
+	err := s.db.QueryRow(projectSelect+" WHERE p.id=?", id).Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &p.Phase, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
 	if err != nil {
 		return p, err
 	}
@@ -332,6 +348,7 @@ func (s *Server) projectByID(id string) (Project, error) {
 	p.Members, _ = s.projectMembers(id)
 	p.Comments, _ = s.projectComments(id)
 	p.DocumentVersions, _ = s.projectDocuments(id)
+	p.DesignVersions, _ = s.projectDesignDocuments(id)
 	p.DocumentIntervalMinutes = s.configuredDocumentInterval("project:" + id + ":document_interval_minutes")
 	return p, nil
 }
@@ -387,6 +404,23 @@ func (s *Server) projectCommentsQuery(id string, includeDeleted bool) ([]Comment
 
 func (s *Server) projectDocuments(id string) ([]DocumentVersion, error) {
 	rows, err := s.db.Query("SELECT id,label,created_at,author,content,change_summary FROM document_versions WHERE project_id=? ORDER BY rowid DESC", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DocumentVersion{}
+	for rows.Next() {
+		var item DocumentVersion
+		if err := rows.Scan(&item.ID, &item.Label, &item.CreatedAt, &item.Author, &item.Content, &item.ChangeSummary); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Server) projectDesignDocuments(id string) ([]DocumentVersion, error) {
+	rows, err := s.db.Query("SELECT id,label,created_at,author,content,change_summary FROM design_versions WHERE project_id=? ORDER BY rowid DESC", id)
 	if err != nil {
 		return nil, err
 	}

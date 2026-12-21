@@ -423,12 +423,30 @@ export function IdeaOpsDashboard({
 
   const generateDocument = async (project: Project) => {
     try {
-      const queued = await api.generateDocument(project.id);
+      const queued =
+        project.phase === "design"
+          ? await api.generateDesignDocument(project.id)
+          : await api.generateDocument(project.id);
 
       await waitForAIJob(queued.jobId);
-      notify("AI 已生成新的项目文档");
+      notify(
+        project.phase === "design"
+          ? "AI 已更新设计文档"
+          : "AI 已生成新的项目文档",
+      );
     } catch (error) {
       notify(messageOf(error, "文档生成失败"), "error");
+      throw error;
+    }
+  };
+
+  const graduateProject = async (project: Project) => {
+    try {
+      await api.graduateProject(project.id);
+      await refresh();
+      notify(`「${project.title}」已转入正式开发`);
+    } catch (error) {
+      notify(messageOf(error, "转入正式开发失败"), "error");
       throw error;
     }
   };
@@ -708,11 +726,10 @@ export function IdeaOpsDashboard({
           aiLoading={aiLoading === selectedProject.id}
           canDelete={canDeleteProject(selectedProject)}
           canEdit={canEditProject(selectedProject)}
+          currentUserID={state.currentUser.id}
           currentUserInitials={state.currentUser.initials}
           currentUserName={state.currentUser.name}
-          currentUserID={state.currentUser.id}
           currentUserRole={state.currentUser.role}
-          onRefresh={refresh}
           project={selectedProject}
           users={state.users}
           onAnalyze={runAIAnalysis}
@@ -720,7 +737,9 @@ export function IdeaOpsDashboard({
           onComment={addComment}
           onDelete={setDeleteTarget}
           onGenerate={generateDocument}
+          onGraduate={graduateProject}
           onMove={moveProject}
+          onRefresh={refresh}
           onUpdate={saveProjectDetails}
         />
       ) : null}

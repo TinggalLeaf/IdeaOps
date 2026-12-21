@@ -168,6 +168,9 @@ export function TeamCenter({
     ["ai_score", "AI 评分变更"],
     ["ai_reply", "AI 评论回复"],
     ["document_update", "文档版本更新"],
+    ["design_update", "设计文档更新"],
+    ["project_graduate", "转入正式开发"],
+    ["project_delete", "项目删除"],
     ["repo_update", "项目文件变更"],
   ];
 

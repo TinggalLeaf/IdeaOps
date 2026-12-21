@@ -5,7 +5,7 @@ import type { Project, ProjectStatus, User } from "./ideaops-types";
 import * as React from "react";
 
 import { Meter } from "./ideaops-charts";
-import { STATUS_META, STATUS_ORDER } from "./ideaops-data";
+import { PHASE_META, STATUS_META, STATUS_ORDER } from "./ideaops-data";
 import { Avatar, Icon, Score } from "./ideaops-ui";
 import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
@@ -63,6 +63,7 @@ function ProjectEditForm({
           const documentInterval = String(
             form.get("documentIntervalMinutes") ?? "",
           ).trim();
+
           await onSave({
             title: String(form.get("title") ?? "").trim(),
             summary: String(form.get("summary") ?? "").trim(),
@@ -124,7 +125,9 @@ function ProjectEditForm({
           />
         </div>
         <div className="field span-2">
-          <label htmlFor="edit-document-interval">自动文档 Cron 间隔（分钟）</label>
+          <label htmlFor="edit-document-interval">
+            自动文档 Cron 间隔（分钟）
+          </label>
           <input
             defaultValue={project.documentIntervalMinutes ?? ""}
             id="edit-document-interval"
@@ -236,6 +239,7 @@ export function ProjectDrawer({
   aiLoading,
   onComment,
   onGenerate,
+  onGraduate,
   currentUserInitials,
   currentUserName,
   currentUserID,
@@ -254,6 +258,7 @@ export function ProjectDrawer({
   aiLoading: boolean;
   onComment: (id: string, body: string, replyTo?: string) => Promise<void>;
   onGenerate: (project: Project) => Promise<void>;
+  onGraduate: (project: Project) => Promise<void>;
   currentUserInitials: string;
   currentUserName: string;
   currentUserID: string;
@@ -275,8 +280,17 @@ export function ProjectDrawer({
   const [editBody, setEditBody] = React.useState("");
   const [historyComment, setHistoryComment] = React.useState("");
   const [confirmComment, setConfirmComment] = React.useState("");
+  const [confirmGraduate, setConfirmGraduate] = React.useState(false);
+  const [graduateBusy, setGraduateBusy] = React.useState(false);
+  const [designIndex, setDesignIndex] = React.useState(0);
   const [docBusy, setDocBusy] = React.useState(false);
   const aiComment = [...project.comments].reverse().find((item) => item.isAI);
+  const isDesign = project.phase === "design";
+  const designVersions = project.designVersions ?? [];
+  const designVersion =
+    designVersions.length > 0
+      ? designVersions[Math.min(designIndex, designVersions.length - 1)]
+      : undefined;
   const visibleTabs = DRAWER_TABS.filter(
     (item) => item.id !== "settings" || canEdit,
   );
@@ -327,6 +341,16 @@ export function ProjectDrawer({
       await onGenerate(project);
     } finally {
       setDocBusy(false);
+    }
+  };
+
+  const graduate = async () => {
+    setGraduateBusy(true);
+    try {
+      await onGraduate(project);
+      setConfirmGraduate(false);
+    } finally {
+      setGraduateBusy(false);
     }
   };
 
@@ -449,6 +473,25 @@ export function ProjectDrawer({
                 </dd>
               </div>
               <div>
+                <dt>项目阶段</dt>
+                <dd>
+                  <span className={`phase-badge phase-${project.phase}`}>
+                    {PHASE_META[project.phase].label}
+                  </span>
+                  {isDesign && canDelete ? (
+                    <button
+                      className="btn btn-outline btn-sm"
+                      disabled={graduateBusy}
+                      type="button"
+                      onClick={() => setConfirmGraduate(true)}
+                    >
+                      <Icon name="check" size={14} />
+                      转入正式开发
+                    </button>
+                  ) : null}
+                </dd>
+              </div>
+              <div>
                 <dt>AI 评分</dt>
                 <dd>
                   <Score value={project.aiScore} />
@@ -561,7 +604,9 @@ export function ProjectDrawer({
                     ? item.authorId === currentUserID
                     : item.author === currentUserName);
                 const canModify =
-                  !item.deletedAt && (currentUserRole === "admin" || ownComment);
+                  !item.deletedAt &&
+                  (currentUserRole === "admin" || ownComment);
+
                 return (
                   <li
                     key={item.id}
@@ -587,7 +632,9 @@ export function ProjectDrawer({
                           </button>
                         ) : null}
                         {item.deletedAt ? (
-                          <span className="comment-deleted-badge">🗑️ 已删除</span>
+                          <span className="comment-deleted-badge">
+                            🗑️ 已删除
+                          </span>
                         ) : null}
                         <small>{item.createdAt}</small>
                         <button
@@ -630,7 +677,8 @@ export function ProjectDrawer({
                       </div>
                       {item.deletedAt ? (
                         <p className="comment-delete-meta">
-                          由 {item.deletedBy} 于 {item.deletedAt} 删除，仅管理员可见。
+                          由 {item.deletedBy} 于 {item.deletedAt}{" "}
+                          删除，仅管理员可见。
                         </p>
                       ) : null}
                       {editingComment === item.id ? (
@@ -652,7 +700,9 @@ export function ProjectDrawer({
                             </button>
                             <button
                               className="btn btn-primary btn-sm"
-                              disabled={!editBody.trim() || commentBusy === item.id}
+                              disabled={
+                                !editBody.trim() || commentBusy === item.id
+                              }
                               type="button"
                               onClick={() => void saveEditedComment(item.id)}
                             >
@@ -761,10 +811,18 @@ export function ProjectDrawer({
               <div>
                 <span className="section-kicker">
                   <Icon name="code" size={14} />
-                  项目仓库
+                  {isDesign ? "设计阶段" : "项目仓库"}
                 </span>
-                <h3>工程文档、README 与项目文件</h3>
-                <p>可直接编辑，或在讨论中通过 @AI 让 Agent 修改。</p>
+                <h3>
+                  {isDesign
+                    ? "设计文档与需求评审"
+                    : "工程文档、README 与项目文件"}
+                </h3>
+                <p>
+                  {isDesign
+                    ? "设计文档记录可行性分析与功能增删改需求；团队讨论后由 AI 自动更新，定稿后转入正式开发。"
+                    : "可直接编辑，或在讨论中通过 @AI 让 Agent 修改。"}
+                </p>
               </div>
               <button
                 className="btn btn-outline btn-sm"
@@ -773,9 +831,51 @@ export function ProjectDrawer({
                 onClick={() => void generate()}
               >
                 <Icon name="spark" size={14} />
-                {docBusy ? "处理中…" : "生成工程文档"}
+                {docBusy
+                  ? "处理中…"
+                  : isDesign
+                    ? "AI 更新设计文档"
+                    : "生成工程文档"}
               </button>
             </div>
+            {isDesign ? (
+              <div className="design-doc-panel">
+                {designVersion ? (
+                  <>
+                    <div className="panel-tools">
+                      {designVersions.length > 1 ? (
+                        <select
+                          aria-label="选择设计文档版本"
+                          value={Math.min(
+                            designIndex,
+                            designVersions.length - 1,
+                          )}
+                          onChange={(event) =>
+                            setDesignIndex(Number(event.target.value))
+                          }
+                        >
+                          {designVersions.map((item, index) => (
+                            <option key={item.id} value={index}>
+                              {item.label} · {item.createdAt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                      <small>
+                        {designVersion.label} · {designVersion.author} ·{" "}
+                        {designVersion.changeSummary}
+                      </small>
+                    </div>
+                    <MarkdownView content={designVersion.content} />
+                  </>
+                ) : (
+                  <p className="chart-empty">
+                    还没有设计文档。先发起讨论（可 @AI 询问），再点击右上角「AI
+                    更新设计文档」生成首版。
+                  </p>
+                )}
+              </div>
+            ) : null}
             <RepositoryBrowser canEdit={canEdit} project={project} />
           </div>
         ) : null}
@@ -811,6 +911,55 @@ export function ProjectDrawer({
           </div>
         ) : null}
       </div>
+      {confirmGraduate ? (
+        <Modal
+          className="modal confirm-modal"
+          onClose={() => setConfirmGraduate(false)}
+        >
+          <div className="confirm-content">
+            <span className="confirm-icon">
+              <Icon name="check" size={22} />
+            </span>
+            <div>
+              <span className="section-kicker">设计定稿</span>
+              <h2>将「{project.title}」转入正式开发？</h2>
+            </div>
+            <p>
+              确认后设计文档锁定，最新设计版本会迁移为首个正式项目文档；
+              之后的讨论用于更新项目工程文档。
+            </p>
+            <dl className="confirm-stats">
+              <div>
+                <dt>设计版本</dt>
+                <dd>{designVersions.length} 个</dd>
+              </div>
+              <div>
+                <dt>讨论</dt>
+                <dd>{project.comments.length} 条</dd>
+              </div>
+            </dl>
+            <div className="modal-actions">
+              <button
+                className="btn btn-ghost"
+                disabled={graduateBusy}
+                type="button"
+                onClick={() => setConfirmGraduate(false)}
+              >
+                取消
+              </button>
+              <button
+                className="btn btn-primary"
+                disabled={graduateBusy}
+                type="button"
+                onClick={() => void graduate()}
+              >
+                <Icon name="check" size={15} />
+                {graduateBusy ? "正在转入…" : "确认转入正式开发"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
       {historyComment ? (
         <CommentHistoryModal
           commentId={historyComment}

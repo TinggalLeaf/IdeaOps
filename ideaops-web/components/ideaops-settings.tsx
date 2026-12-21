@@ -196,6 +196,21 @@ export function Integrations({
       description: "AI 生成新文档版本时推送",
     },
     {
+      id: "design_update",
+      label: "设计文档更新",
+      description: "设计阶段的文档被手动保存或 AI 更新时推送",
+    },
+    {
+      id: "project_graduate",
+      label: "转入正式开发",
+      description: "设计定稿、项目转入正式开发时推送",
+    },
+    {
+      id: "project_delete",
+      label: "项目删除",
+      description: "项目被删除、数据清除时推送",
+    },
+    {
       id: "repo_update",
       label: "项目文件变更",
       description: "成员或 Agent 新建、修改、删除文件与文件夹时推送",
@@ -506,8 +521,8 @@ export function Integrations({
                   <div className="field">
                     <label htmlFor="anysearch-endpoint">MCP 服务地址</label>
                     <input
-                      id="anysearch-endpoint"
                       readOnly
+                      id="anysearch-endpoint"
                       value="https://api.anysearch.com/mcp"
                     />
                     <small>使用 AnySearch Streamable HTTP MCP。</small>
@@ -621,6 +636,23 @@ export function Integrations({
                     结构，summary 为简短摘要。
                   </small>
                 </div>
+                <div className="field">
+                  <label htmlFor="design-document-prompt">
+                    设计文档生成 Prompt
+                  </label>
+                  <textarea
+                    id="design-document-prompt"
+                    rows={7}
+                    value={ai.designDocumentPrompt}
+                    onChange={(event) =>
+                      updateAI("designDocumentPrompt", event.target.value)
+                    }
+                  />
+                  <small>
+                    用于设计阶段：可行性分析、需求与功能设计（新增 / 修改 /
+                    移除）。占位符与文档 Prompt 相同。
+                  </small>
+                </div>
                 <div className="form-actions">
                   <button
                     className="btn btn-primary"
@@ -731,7 +763,10 @@ export function Integrations({
                       })
                     }
                   />
-                  <small>团队默认继承此设置，项目默认继承团队；也可分别覆盖。仅在 AI 服务和“定时增量文档”同时启用时执行。</small>
+                  <small>
+                    团队默认继承此设置，项目默认继承团队；也可分别覆盖。仅在 AI
+                    服务和“定时增量文档”同时启用时执行。
+                  </small>
                 </div>
               </div>
               <SettingToggle
@@ -1133,7 +1168,7 @@ export function Members({
               onChange={(event) => setNewRole(event.target.value as UserRole)}
             >
               <option value="member">普通成员</option>
-                        <option value="guest">游客</option>
+              <option value="guest">游客</option>
               <option value="admin">管理员</option>
             </select>
           </div>
@@ -1215,7 +1250,7 @@ export function Members({
                       }
                     >
                       <option value="member">普通成员</option>
-                        <option value="guest">游客</option>
+                      <option value="guest">游客</option>
                       <option value="admin">管理员</option>
                     </select>
                   </td>

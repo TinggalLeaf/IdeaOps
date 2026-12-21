@@ -111,7 +111,7 @@ func addUserToTestTeam(t *testing.T, s *Server, teamID, userID, role string) {
 func createTestProject(t *testing.T, s *Server, user User, title string) string {
 	t.Helper()
 	teamID := ensureTestTeam(t, s, user)
-	body, _ := json.Marshal(map[string]any{"teamId": teamID, "title": title, "summary": "用于验证项目流程", "description": "完整的项目描述", "tags": []string{"测试"}})
+	body, _ := json.Marshal(map[string]any{"teamId": teamID, "title": title, "summary": "用于验证项目流程", "description": "完整的项目描述", "tags": []string{"测试"}, "phase": "development"})
 	req := httptest.NewRequest(http.MethodPost, "/api/projects", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+s.token(user.ID, user.Role))
 	req.Header.Set("Content-Type", "application/json")
@@ -295,7 +295,8 @@ func TestAISettingsPreserveAndClearSearchKey(t *testing.T) {
 	input := aiSettingsInput{
 		Model: "test-model", Temperature: 0.3, MaxTokens: 128, TimeoutSeconds: 10,
 		SystemPrompt: defaultSystemPrompt, AnalysisPrompt: defaultAnalysisPrompt, DocumentPrompt: defaultDocumentPrompt,
-		SearchEnabled: true, SearchAPIKey: "search-key",
+		DesignDocumentPrompt: defaultDesignDocumentPrompt,
+		SearchEnabled:        true, SearchAPIKey: "search-key",
 	}
 	save := func() string {
 		t.Helper()
@@ -1450,5 +1451,146 @@ func TestAdminDeleteUserProtections(t *testing.T) {
 		if res.Code != test.want {
 			t.Fatalf("delete %s status = %d, want %d: %s", test.id, res.Code, test.want, res.Body.String())
 		}
+	}
+}
+
+func TestDesignPhaseDocumentFlowAndGraduate(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	member := addTestUser(t, s, "u-design-member", "设计成员", "design-member@example.com", "member")
+
+	var aiRequests atomic.Int32
+	aiReceiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		aiRequests.Add(1)
+		var payload struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		content := `{"content":"# 设计稿\n\n## 三、需求与功能设计\n| 功能 | 变更 | 优先级 |\n| --- | --- | --- |\n| 登录 | 新增 | P0 |","summary":"吸收讨论中的新增功能"}`
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": content}}}})
+	}))
+	defer aiReceiver.Close()
+	configureTestAI(t, s, aiReceiver.URL+"/v1")
+
+	var webhookRequests atomic.Int32
+	webhookReceiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		webhookRequests.Add(1)
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer webhookReceiver.Close()
+	if err := s.putSettings(map[string]string{
+		"webhook_url": webhookReceiver.URL, "webhook_enabled": "1",
+		"webhook_events": "design_update,project_graduate,project_delete",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 创建项目时不传 phase，默认为设计阶段。
+	teamID := ensureTestTeam(t, s, admin)
+	body, _ := json.Marshal(map[string]any{"teamId": teamID, "title": "设计流程项目", "summary": "验证设计阶段", "description": "详细描述"})
+	req := httptest.NewRequest(http.MethodPost, "/api/projects", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create status = %d: %s", res.Code, res.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(res.Body.Bytes(), &created)
+	project, err := s.projectByID(created.ID)
+	if err != nil || project.Phase != "design" {
+		t.Fatalf("default phase = %q, err = %v", project.Phase, err)
+	}
+
+	// 讨论后 AI 生成设计文档（d0.x），写入 design_versions 而非 document_versions。
+	commentBody := bytes.NewBufferString(`{"body":"【新增功能】建议增加微信登录"}`)
+	commentReq := httptest.NewRequest(http.MethodPost, "/api/projects/"+created.ID+"/comments", commentBody)
+	commentReq.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	commentReq.Header.Set("Content-Type", "application/json")
+	commentRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(commentRes, commentReq)
+	if commentRes.Code != http.StatusCreated {
+		t.Fatalf("comment status = %d: %s", commentRes.Code, commentRes.Body.String())
+	}
+	version, generated, err := s.generateDocumentForProject(created.ID, true)
+	if err != nil || !generated || version.Label != "d0.1" || len(project.DocumentVersions) != 0 {
+		t.Fatalf("design generation: generated=%v version=%+v err=%v", generated, version, err)
+	}
+	project, _ = s.projectByID(created.ID)
+	if len(project.DesignVersions) != 1 || !strings.Contains(project.DesignVersions[0].Content, "微信登录") && !strings.Contains(project.DesignVersions[0].Content, "新增") {
+		t.Fatalf("design versions = %+v", project.DesignVersions)
+	}
+
+	// 手动保存设计文档版本。
+	saveBody := bytes.NewBufferString(`{"content":"# 设计稿 v2","changeSummary":"手动调整"}`)
+	saveReq := httptest.NewRequest(http.MethodPost, "/api/projects/"+created.ID+"/design", saveBody)
+	saveReq.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	saveReq.Header.Set("Content-Type", "application/json")
+	saveRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(saveRes, saveReq)
+	if saveRes.Code != http.StatusCreated {
+		t.Fatalf("design save status = %d: %s", saveRes.Code, saveRes.Body.String())
+	}
+	var savedVersion DocumentVersion
+	_ = json.Unmarshal(saveRes.Body.Bytes(), &savedVersion)
+	if savedVersion.Label != "d0.2" {
+		t.Fatalf("manual design version label = %q", savedVersion.Label)
+	}
+
+	// 团队成员中的普通成员不能转正。
+	addUserToTestTeam(t, s, teamID, member.ID, "member")
+	graduate := func(user User) *httptest.ResponseRecorder {
+		t.Helper()
+		graduateReq := httptest.NewRequest(http.MethodPost, "/api/projects/"+created.ID+"/graduate", nil)
+		graduateReq.Header.Set("Authorization", "Bearer "+s.token(user.ID, user.Role))
+		graduateRes := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(graduateRes, graduateReq)
+		return graduateRes
+	}
+	if res := graduate(member); res.Code != http.StatusForbidden {
+		t.Fatalf("member graduate status = %d", res.Code)
+	}
+	graduateRes := graduate(admin)
+	if graduateRes.Code != http.StatusOK {
+		t.Fatalf("admin graduate status = %d: %s", graduateRes.Code, graduateRes.Body.String())
+	}
+	var graduated Project
+	_ = json.Unmarshal(graduateRes.Body.Bytes(), &graduated)
+	if graduated.Phase != "development" || graduated.Status != "doing" {
+		t.Fatalf("graduated project = %+v", graduated)
+	}
+	// 转正后设计文档锁定，且定稿设计稿迁移为首个正式项目文档。
+	locked := graduate(admin)
+	if locked.Code != http.StatusBadRequest {
+		t.Fatalf("second graduate status = %d", locked.Code)
+	}
+	project, _ = s.projectByID(created.ID)
+	if len(project.DocumentVersions) != 1 || project.DocumentVersions[0].Label != "v0.1" || !strings.Contains(project.DocumentVersions[0].Content, "设计稿 v2") {
+		t.Fatalf("migrated documents = %+v", project.DocumentVersions)
+	}
+	lockSave := httptest.NewRequest(http.MethodPost, "/api/projects/"+created.ID+"/design", bytes.NewBufferString(`{"content":"x"}`))
+	lockSave.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	lockSave.Header.Set("Content-Type", "application/json")
+	lockRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(lockRes, lockSave)
+	if lockRes.Code != http.StatusBadRequest {
+		t.Fatalf("locked design save status = %d", lockRes.Code)
+	}
+
+	// 删除项目触发 project_delete 通知；转正与删除的 Webhook 均已送达。
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/api/projects/"+created.ID, nil)
+	deleteReq.Header.Set("Authorization", "Bearer "+s.token(admin.ID, admin.Role))
+	deleteRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(deleteRes, deleteReq)
+	if deleteRes.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d", deleteRes.Code)
+	}
+	if webhookRequests.Load() < 2 {
+		t.Fatalf("webhook requests = %d", webhookRequests.Load())
 	}
 }

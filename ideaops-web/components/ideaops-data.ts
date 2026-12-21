@@ -1,4 +1,4 @@
-import type { ProjectStatus } from "./ideaops-types";
+import type { ProjectPhase, ProjectStatus } from "./ideaops-types";
 
 /**
  * 项目阶段是按顺序推进的流水线，所以阶段色使用同一色相的明度色阶
@@ -52,3 +52,19 @@ export const STATUS_ORDER: ProjectStatus[] = [
   "done",
   "paused",
 ];
+
+export const PHASE_META: Record<
+  ProjectPhase,
+  { label: string; short: string; hint: string }
+> = {
+  design: {
+    label: "设计中",
+    short: "设计",
+    hint: "团队评审设计文档，确认后转入正式开发",
+  },
+  development: {
+    label: "正式项目",
+    short: "正式",
+    hint: "已进入正式开发，维护项目工程文档",
+  },
+};

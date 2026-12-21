@@ -20,19 +20,21 @@ export function Documents({
   onSelect: (id: string) => void;
   onGenerate: (project: Project) => Promise<void>;
 }) {
-  const docs = projects.filter(
-    (project) => project.documentVersions.length > 0,
-  );
+  const versionsFor = (project: Project) =>
+    project.phase === "design" && project.designVersions.length > 0
+      ? project.designVersions
+      : project.documentVersions;
+  const docs = projects.filter((project) => versionsFor(project).length > 0);
   const ranking = React.useMemo(() => documentRanking(projects), [projects]);
   const [activeId, setActiveId] = React.useState<string | null>(null);
   const [versionIndex, setVersionIndex] = React.useState(0);
   const [busyId, setBusyId] = React.useState<string | null>(null);
 
   const active = docs.find((project) => project.id === activeId) ?? docs[0];
-  const versions = active?.documentVersions ?? [];
+  const versions = active ? versionsFor(active) : [];
   const version = versions[Math.min(versionIndex, versions.length - 1)];
   const timeline = docs.flatMap((project) =>
-    project.documentVersions.map((item) => ({ item, project })),
+    versionsFor(project).map((item) => ({ item, project })),
   );
 
   const generate = async (project: Project) => {
@@ -73,7 +75,7 @@ export function Documents({
             ) : (
               <ul className="doc-list">
                 {docs.map((project) => {
-                  const latest = project.documentVersions[0];
+                  const latest = versionsFor(project)[0];
 
                   return (
                     <li key={project.id}>
@@ -100,7 +102,7 @@ export function Documents({
                           </small>
                         </span>
                         <span className="doc-count">
-                          {project.documentVersions.length} 版
+                          {versionsFor(project).length} 版
                         </span>
                       </button>
                     </li>
@@ -162,7 +164,11 @@ export function Documents({
                     onClick={() => void generate(active)}
                   >
                     <Icon name="spark" size={14} />
-                    {busyId === active.id ? "生成中…" : "重新生成"}
+                    {busyId === active.id
+                      ? "生成中…"
+                      : active.phase === "design"
+                        ? "更新设计文档"
+                        : "重新生成"}
                   </button>
                   <button
                     className="btn btn-outline btn-sm"
@@ -188,6 +194,9 @@ export function Documents({
               <div className="doc-preview">
                 <div className="doc-preview-meta">
                   <StageBadge status={active.status} />
+                  {active.phase === "design" ? (
+                    <span className="phase-badge phase-design">设计文档</span>
+                  ) : null}
                   <span>
                     {version.label} · {version.author} · {version.createdAt}
                   </span>
