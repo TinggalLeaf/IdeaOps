@@ -12,9 +12,11 @@ import {
   Icon,
   Panel,
   Score,
+  StageBadge,
   type IconName,
 } from "./ideaops-ui";
 
+import { projectCode } from "@/lib/format";
 import {
   buildInsights,
   computeMetrics,
@@ -47,63 +49,135 @@ function KpiTile({
   );
 }
 
-function StageLanes({
-  projects,
-  onSelect,
-}: {
-  projects: Project[];
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <div className="lanes">
-      {STATUS_ORDER.map((status) => {
-        const meta = STATUS_META[status];
-        const items = projects.filter((project) => project.status === status);
+type StageLanesView = "stages" | "rows" | "grid" | "list";
 
-        return (
-          <div key={status} className={`lane lane-${status}`}>
-            <div className="lane-head">
-              <span className="lane-icon">
-                <Icon name={meta.icon} size={15} />
+const STAGE_LANES_VIEWS: { id: StageLanesView; label: string; icon: IconName }[] = [
+  { id: "stages", label: "分类", icon: "board" },
+  { id: "rows", label: "横排", icon: "columns" },
+  { id: "grid", label: "紧凑", icon: "grid" },
+  { id: "list", label: "列表", icon: "layers" },
+];
+
+function StageProjectCard({ project, onSelect }: { project: Project; onSelect: (id: string) => void }) {
+  return (
+    <button className="lane-card" type="button" onClick={() => onSelect(project.id)}>
+      <strong>{project.title}</strong>
+      <span className="lane-summary">{project.summary}</span>
+      <span className="tag-row">
+        {project.tags.slice(0, 2).map((tag) => (
+          <span key={tag} className="tag">#{tag}</span>
+        ))}
+      </span>
+      <span className="lane-card-meta">
+        <Avatar initials={project.ownerInitials} name={project.owner} size="sm" />
+        <span className="lane-owner">{project.owner}</span>
+        <Score value={project.aiScore} />
+      </span>
+    </button>
+  );
+}
+
+function StageLanes({ projects, onSelect }: { projects: Project[]; onSelect: (id: string) => void }) {
+  const [view, setView] = React.useState<StageLanesView>("stages");
+
+  React.useEffect(() => {
+    const saved = window.localStorage.getItem("ideaops-overview-projects-view") as StageLanesView | null;
+    if (saved && STAGE_LANES_VIEWS.some((item) => item.id === saved)) setView(saved);
+  }, []);
+
+  const changeView = (next: StageLanesView) => {
+    setView(next);
+    window.localStorage.setItem("ideaops-overview-projects-view", next);
+  };
+
+  return (
+    <div className="stage-lanes">
+      <div className="stage-lanes-viewbar">
+        <div aria-label="项目全景布局" className="stage-lanes-switch" role="group">
+          {STAGE_LANES_VIEWS.map((item) => (
+            <button
+              key={item.id}
+              aria-pressed={view === item.id}
+              className={view === item.id ? "active" : ""}
+              type="button"
+              onClick={() => changeView(item.id)}
+            >
+              <Icon name={item.icon} size={12} />
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <span>{projects.length} 个项目</span>
+      </div>
+
+      {projects.length === 0 ? <p className="lane-empty">暂无项目</p> : null}
+
+      {view === "stages" && projects.length > 0 ? (
+        <div className="lanes">
+          {STATUS_ORDER.map((status) => {
+            const meta = STATUS_META[status];
+            const items = projects.filter((project) => project.status === status);
+            return (
+              <div key={status} className={`lane lane-${status}`}>
+                <div className="lane-head">
+                  <span className="lane-icon"><Icon name={meta.icon} size={15} /></span>
+                  <span className="lane-name">{meta.label}</span>
+                  <b>{items.length}</b>
+                </div>
+                <div className="lane-body">
+                  {items.map((project) => <StageProjectCard key={project.id} project={project} onSelect={onSelect} />)}
+                  {items.length === 0 ? <p className="lane-empty">暂无项目</p> : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {view === "rows" && projects.length > 0 ? (
+        <div className="lane-rows">
+          {STATUS_ORDER.map((status) => {
+            const meta = STATUS_META[status];
+            const items = projects.filter((project) => project.status === status);
+            return (
+              <section className={`lane-row lane-${status}`} key={status}>
+                <header>
+                  <span className="lane-icon"><Icon name={meta.icon} size={14} /></span>
+                  <strong>{meta.label}</strong>
+                  <b>{items.length}</b>
+                </header>
+                <div className="lane-row-scroll">
+                  {items.map((project) => <StageProjectCard key={project.id} project={project} onSelect={onSelect} />)}
+                  {items.length === 0 ? <p className="lane-empty">暂无项目</p> : null}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {view === "grid" && projects.length > 0 ? (
+        <div className="lanes-grid">
+          {projects.map((project) => <StageProjectCard key={project.id} project={project} onSelect={onSelect} />)}
+        </div>
+      ) : null}
+
+      {view === "list" && projects.length > 0 ? (
+        <div className="lanes-list">
+          {projects.map((project) => (
+            <button className="lanes-list-item" key={project.id} type="button" onClick={() => onSelect(project.id)}>
+              <span className="project-id">{projectCode(project.id)}</span>
+              <span className="lanes-list-copy">
+                <strong>{project.title}</strong>
+                <small>{project.summary}</small>
               </span>
-              <span className="lane-name">{meta.label}</span>
-              <b>{items.length}</b>
-            </div>
-            <div className="lane-body">
-              {items.map((project) => (
-                <button
-                  key={project.id}
-                  className="lane-card"
-                  type="button"
-                  onClick={() => onSelect(project.id)}
-                >
-                  <strong>{project.title}</strong>
-                  <span className="lane-summary">{project.summary}</span>
-                  <span className="tag-row">
-                    {project.tags.slice(0, 2).map((tag) => (
-                      <span key={tag} className="tag">
-                        #{tag}
-                      </span>
-                    ))}
-                  </span>
-                  <span className="lane-card-meta">
-                    <Avatar
-                      initials={project.ownerInitials}
-                      name={project.owner}
-                      size="sm"
-                    />
-                    <span className="lane-owner">{project.owner}</span>
-                    <Score value={project.aiScore} />
-                  </span>
-                </button>
-              ))}
-              {items.length === 0 ? (
-                <p className="lane-empty">暂无项目</p>
-              ) : null}
-            </div>
-          </div>
-        );
-      })}
+              <StageBadge status={project.status} />
+              <span className="lanes-list-owner">{project.owner}</span>
+              <Score value={project.aiScore} />
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -542,7 +616,7 @@ export function Overview({
   const renderSlot = (id: OverviewPanelID, column: OverviewColumn, index: number) => (
     <section
       key={id}
-      className={`overview-panel-slot ${editing ? "is-editing" : ""} ${dropTarget === column ? "is-drop-target" : ""}`}
+      className={`overview-panel-slot overview-panel-${id} ${editing ? "is-editing" : ""} ${dropTarget === column ? "is-drop-target" : ""}`}
       draggable={editing}
       onDragEnd={() => {
         setDraggedPanel(null);

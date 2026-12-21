@@ -413,7 +413,9 @@ export function ProjectDrawer({
             id="drawer-panel-overview"
             role="tabpanel"
           >
-            <p className="drawer-summary">{project.description}</p>
+            <div className="drawer-summary">
+              <MarkdownView content={project.description} />
+            </div>
 
             <dl className="meta-grid">
               <div>
