@@ -297,7 +297,8 @@ AIX、DragonFly、Illumos、iOS、JS、NetBSD、Plan9、Solaris、WASIP1，以�
 
 - 对应平台的 IdeaOps 可执行文件。
 - `.env.example`。
-- 完整源码与 Docker 构建文件。
 - README、开发指南、故障排查和文档图片。
+
+发布包不包含原始源码、前端工程、Go 模块或本地数据，仅保留运行程序与文档。需要重新构建时请使用仓库源码。
 
 手动构建可在 Actions 的 **Build Release Assets** 工作流中点击 **Run workflow**，产物会保存在该次运行的 Artifacts 中。

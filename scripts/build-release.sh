@@ -14,8 +14,12 @@ case "$GOOS" in
   *) EXT="" ;;
 esac
 
-# Include all tracked source and deployment files while excluding local secrets and build output.
-git -C "$ROOT" archive --format=tar HEAD | tar -x -C "$STAGE"
+mkdir -p "$STAGE/docs"
+cp "$ROOT/.env.example" "$STAGE/.env.example"
+cp "$ROOT/README.md" "$STAGE/README.md"
+cp "$ROOT/docs/DEVELOPMENT.md" "$STAGE/docs/DEVELOPMENT.md"
+cp "$ROOT/docs/TROUBLESHOOTING.md" "$STAGE/docs/TROUBLESHOOTING.md"
+cp -R "$ROOT/docs/image" "$STAGE/docs/image"
 
 (
   cd "$ROOT"
@@ -24,6 +28,7 @@ git -C "$ROOT" archive --format=tar HEAD | tar -x -C "$STAGE"
 )
 
 mkdir -p "$ROOT/release-assets"
+rm -f "$ROOT/release-assets/ideaops_${VERSION}_${GOOS}_${GOARCH}.zip"
 (
   cd "$STAGE"
   zip -qr "$ROOT/release-assets/ideaops_${VERSION}_${GOOS}_${GOARCH}.zip" .

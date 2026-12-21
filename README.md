@@ -162,7 +162,7 @@ cd ideaops-web && pnpm build:static
 
 - `release-please` 根据 Conventional Commits 自动创建发布 PR。
 - 发布 PR 合并后自动生成 Release。
-- GitHub Actions 构建多平台 ZIP，包含二进制、`.env.example`、源码和部署文档。
+- GitHub Actions 构建多平台 ZIP，仅包含二进制、`.env.example` 和文档，不打包原始源码。
 - 手动构建可在 **Build Release Assets** 工作流中运行。
 
 ## 文档
