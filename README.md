@@ -38,25 +38,47 @@ IdeaOps 是面向工程团队的自托管项目协作系统。Next.js 静态页�
 
 以下截图均使用虚构测试数据。
 
-### 总览驾驶舱
+<details>
+<summary>总览驾驶舱</summary>
 
 ![总览驾驶舱](docs/image/overview-dashboard.png)
 
-### 项目看板
+</details>
+
+<details>
+<summary>项目看板</summary>
 
 ![项目看板](docs/image/board-kanban.png)
 
-### 设计文档
+</details>
+
+<details>
+<summary>设计文档</summary>
 
 ![设计文档](docs/image/design-document.png)
 
-### 交付管理
+</details>
+
+<details>
+<summary>交付管理</summary>
 
 ![交付管理](docs/image/delivery-panel.png)
 
-### 客户验收工作台
+</details>
+
+<details>
+<summary>客户验收工作台</summary>
 
 ![客户验收工作台](docs/image/acceptance-workbench.png)
+
+</details>
+
+<details>
+<summary>项目仓库</summary>
+
+![项目仓库](docs/image/project-repository.png)
+
+</details>
 
 ## 架构
 
