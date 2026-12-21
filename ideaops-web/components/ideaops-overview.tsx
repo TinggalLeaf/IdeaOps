@@ -115,6 +115,42 @@ const NOTIFICATION_ICON: Record<string, IconName> = {
   mention: "users",
 };
 
+type OverviewColumn = "left" | "main" | "right";
+type OverviewPanelID =
+  | "kpis"
+  | "pipeline"
+  | "health"
+  | "projects"
+  | "activity"
+  | "team"
+  | "tags"
+  | "insights";
+
+const DEFAULT_OVERVIEW_LAYOUT: Record<OverviewColumn, OverviewPanelID[]> = {
+  left: ["kpis", "pipeline", "team"],
+  main: ["health", "projects"],
+  right: ["activity", "tags", "insights"],
+};
+const OVERVIEW_PANEL_IDS: OverviewPanelID[] = [
+  "kpis",
+  "pipeline",
+  "health",
+  "projects",
+  "activity",
+  "team",
+  "tags",
+  "insights",
+];
+const OVERVIEW_STORAGE_KEY = "ideaops-overview-layout-v1";
+
+function defaultOverviewLayout() {
+  return {
+    left: [...DEFAULT_OVERVIEW_LAYOUT.left],
+    main: [...DEFAULT_OVERVIEW_LAYOUT.main],
+    right: [...DEFAULT_OVERVIEW_LAYOUT.right],
+  };
+}
+
 export function Overview({
   state,
   projects,
@@ -200,45 +236,90 @@ export function Overview({
     },
   ];
 
-  return (
-    <div className="screen overview">
-      {isFiltered ? (
-        <div className="filter-banner">
-          <Icon name="search" size={15} />
-          <span>
-            筛选结果：<strong>{projects.length}</strong> 个项目
-          </span>
-          <button className="link-button" type="button" onClick={onClearFilter}>
-            清除筛选
-          </button>
-        </div>
-      ) : null}
+  const [layout, setLayout] = React.useState(defaultOverviewLayout);
+  const [savedLayout, setSavedLayout] = React.useState(defaultOverviewLayout);
+  const [editing, setEditing] = React.useState(false);
+  const [draggedPanel, setDraggedPanel] = React.useState<OverviewPanelID | null>(null);
+  const [dropTarget, setDropTarget] = React.useState<OverviewColumn | null>(null);
 
-      <header className="screen-head overview-command">
-        <div>
-          <p className="kicker">工作台 / 实时总览</p>
-          <h1 className="screen-title">工程协作总览</h1>
-          <p className="screen-intro">
-            聚合项目流转、交付健康度、团队讨论与文档进展。
-          </p>
-        </div>
-        <div className="overview-command-actions">
-          <span className="overview-live"><i />实时数据 · {unread} 条未读</span>
-          {canCreate ? (
-            <button className="btn btn-primary" type="button" onClick={onCreate}>
-              <Icon name="plus" size={16} />
-              新建想法
-            </button>
-          ) : null}
-        </div>
-      </header>
+  React.useEffect(() => {
+    try {
+      const stored = JSON.parse(
+        window.localStorage.getItem(OVERVIEW_STORAGE_KEY) ?? "null",
+      ) as Record<OverviewColumn, OverviewPanelID[]> | null;
+      if (!stored) return;
+      const next = defaultOverviewLayout();
+      (Object.keys(next) as OverviewColumn[]).forEach((column) => {
+        if (Array.isArray(stored[column])) {
+          next[column] = stored[column].filter((id) =>
+            OVERVIEW_PANEL_IDS.includes(id),
+          );
+        }
+      });
+      const placed = new Set(Object.values(next).flat());
+      OVERVIEW_PANEL_IDS.forEach((id) => {
+        if (placed.has(id)) return;
+        const column = (Object.keys(DEFAULT_OVERVIEW_LAYOUT) as OverviewColumn[]).find(
+          (key) => DEFAULT_OVERVIEW_LAYOUT[key].includes(id),
+        );
+        if (column) next[column].push(id);
+      });
+      setLayout(next);
+      setSavedLayout(next);
+    } catch {
+      window.localStorage.removeItem(OVERVIEW_STORAGE_KEY);
+    }
+  }, []);
 
-      <div className="overview-dashboard">
-        <section className="overview-kpis" aria-label="核心指标">
-          {tiles.map((tile) => <KpiTile key={tile.label} {...tile} />)}
-        </section>
+  const movePanel = (column: OverviewColumn, targetID?: OverviewPanelID) => {
+    if (!draggedPanel) return;
+    setLayout((current) => {
+      const next = {
+        left: current.left.filter((id) => id !== draggedPanel),
+        main: current.main.filter((id) => id !== draggedPanel),
+        right: current.right.filter((id) => id !== draggedPanel),
+      };
+      const index = targetID ? next[column].indexOf(targetID) : -1;
+      if (index >= 0) next[column].splice(index, 0, draggedPanel);
+      else next[column].push(draggedPanel);
+      return next;
+    });
+    setDraggedPanel(null);
+    setDropTarget(null);
+  };
 
-        <div className="overview-pipeline-panel">
+  const moveByOffset = (
+    id: OverviewPanelID,
+    column: OverviewColumn,
+    offset: number,
+  ) => {
+    const columns: OverviewColumn[] = ["left", "main", "right"];
+    const target = columns[columns.indexOf(column) + offset];
+    if (!target) return;
+    setLayout((current) => {
+      const next = {
+        left: current.left.filter((item) => item !== id),
+        main: current.main.filter((item) => item !== id),
+        right: current.right.filter((item) => item !== id),
+      };
+      next[target].push(id);
+      return next;
+    });
+    setDraggedPanel(null);
+  };
+
+  const renderPanel = (id: OverviewPanelID) => {
+    switch (id) {
+      case "kpis":
+        return (
+          <Panel icon="activity" subtitle="当前工作区实时概况" title="核心指标">
+            <div className="kpi-grid">
+              {tiles.map((tile) => <KpiTile key={tile.label} {...tile} />)}
+            </div>
+          </Panel>
+        );
+      case "pipeline":
+        return (
           <Panel
             icon="layers"
             subtitle="项目在五个阶段中的分布"
@@ -270,9 +351,9 @@ export function Overview({
               onSelect={() => onNavigate("board")}
             />
           </Panel>
-        </div>
-
-        <div className="overview-health-panel">
+        );
+      case "health":
+        return (
           <Panel
             icon="target"
             subtitle="AI 可行性评分 · 满分 100"
@@ -324,9 +405,9 @@ export function Overview({
               </div>
             </div>
           </Panel>
-        </div>
-
-        <div className="overview-projects-panel">
+        );
+      case "projects":
+        return (
           <Panel
             bodyClassName="lanes-body"
             className="panel-grow"
@@ -336,9 +417,9 @@ export function Overview({
           >
             <StageLanes projects={projects} onSelect={onSelect} />
           </Panel>
-        </div>
-
-        <aside className="overview-activity-col">
+        );
+      case "activity":
+        return (
           <Panel
             action={
               unread > 0 ? (
@@ -386,30 +467,9 @@ export function Overview({
               </ul>
             )}
           </Panel>
-
-          <Panel icon="spark" subtitle="基于当前数据的行动建议" title="AI 洞察" tone="dark">
-            <ul className="insight-list">
-              {insights.map((insight) => (
-                <li key={insight.key}>
-                  <span className={`insight-icon insight-${insight.tone}`}>
-                    <Icon name={insight.icon} size={16} />
-                  </span>
-                  <div>
-                    <strong>{insight.title}</strong>
-                    <p>{insight.body}</p>
-                    {insight.projectId ? (
-                      <button className="link-button" type="button" onClick={() => onSelect(insight.projectId!)}>
-                        查看项目 <Icon name="arrow" size={13} />
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Panel>
-        </aside>
-
-        <div className="overview-team-panel">
+        );
+      case "team":
+        return (
           <Panel
             icon="users"
             subtitle="每位成员参与的项目数"
@@ -432,9 +492,9 @@ export function Overview({
           >
             <RankedBars emptyLabel="暂无成员" items={members} unit="个项目" />
           </Panel>
-        </div>
-
-        <div className="overview-tags-panel">
+        );
+      case "tags":
+        return (
           <Panel
             icon="tag"
             subtitle="标签覆盖的项目数"
@@ -452,7 +512,192 @@ export function Overview({
           >
             <RankedBars emptyLabel="暂无标签" items={tags} total={metrics.total} unit="个项目" />
           </Panel>
+        );
+      case "insights":
+        return (
+          <Panel icon="spark" subtitle="基于当前数据的行动建议" title="AI 洞察" tone="dark">
+            <ul className="insight-list">
+              {insights.map((insight) => (
+                <li key={insight.key}>
+                  <span className={`insight-icon insight-${insight.tone}`}>
+                    <Icon name={insight.icon} size={16} />
+                  </span>
+                  <div>
+                    <strong>{insight.title}</strong>
+                    <p>{insight.body}</p>
+                    {insight.projectId ? (
+                      <button className="link-button" type="button" onClick={() => onSelect(insight.projectId!)}>
+                        查看项目 <Icon name="arrow" size={13} />
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        );
+    }
+  };
+
+  const renderSlot = (id: OverviewPanelID, column: OverviewColumn, index: number) => (
+    <section
+      key={id}
+      className={`overview-panel-slot ${editing ? "is-editing" : ""} ${dropTarget === column ? "is-drop-target" : ""}`}
+      draggable={editing}
+      onDragEnd={() => {
+        setDraggedPanel(null);
+        setDropTarget(null);
+      }}
+      onDragOver={(event) => {
+        if (!editing) return;
+        event.preventDefault();
+        setDropTarget(column);
+      }}
+      onDragStart={(event) => {
+        if (!editing) return;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", id);
+        setDraggedPanel(id);
+      }}
+      onDrop={(event) => {
+        if (!editing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        movePanel(column, id);
+      }}
+    >
+      {editing ? (
+        <div className="overview-slot-tools">
+          <span>拖动调整位置</span>
+          <button
+            aria-label={`向左移动 ${id}`}
+            disabled={column === "left"}
+            type="button"
+            onClick={() => {
+              moveByOffset(id, column, -1);
+            }}
+          >
+            <Icon className="overview-flip-icon" name="arrow" size={12} />
+          </button>
+          <button
+            aria-label={`向右移动 ${id}`}
+            disabled={column === "right"}
+            type="button"
+            onClick={() => {
+              moveByOffset(id, column, 1);
+            }}
+          >
+            <Icon name="arrow" size={12} />
+          </button>
         </div>
+      ) : null}
+      {renderPanel(id)}
+    </section>
+  );
+
+  return (
+    <div className="screen overview">
+      {isFiltered ? (
+        <div className="filter-banner">
+          <Icon name="search" size={15} />
+          <span>筛选结果：<strong>{projects.length}</strong> 个项目</span>
+          <button className="link-button" type="button" onClick={onClearFilter}>清除筛选</button>
+        </div>
+      ) : null}
+
+      <header className="screen-head overview-command">
+        <div>
+          <p className="kicker">工作台 / 实时总览</p>
+          <h1 className="screen-title">工程协作总览</h1>
+          <p className="screen-intro">聚合项目流转、交付健康度、团队讨论与文档进展。</p>
+        </div>
+        <div className="overview-command-actions">
+          <span className="overview-live"><i />实时数据 · {unread} 条未读</span>
+          <button
+            aria-pressed={editing}
+            className="btn btn-outline"
+            type="button"
+            onClick={() => {
+              if (editing) setLayout(savedLayout);
+              setEditing((current) => !current);
+              setDraggedPanel(null);
+            }}
+          >
+            <Icon name="edit" size={15} />
+            {editing ? "退出编辑" : "编辑布局"}
+          </button>
+          {canCreate ? (
+            <button className="btn btn-primary" type="button" onClick={onCreate}>
+              <Icon name="plus" size={16} />
+              新建想法
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {editing ? (
+        <div className="overview-editbar" role="status">
+          <span>拖动卡片调整顺序，也可放到其他列；保存后仅当前浏览器生效。</span>
+          <div>
+            <button
+              className="btn btn-ghost btn-sm"
+              type="button"
+              onClick={() => {
+                const next = defaultOverviewLayout();
+                setLayout(next);
+                setSavedLayout(next);
+                window.localStorage.setItem(OVERVIEW_STORAGE_KEY, JSON.stringify(next));
+                setEditing(false);
+              }}
+            >
+              恢复默认
+            </button>
+            <button
+              className="btn btn-ghost btn-sm"
+              type="button"
+              onClick={() => {
+                setLayout(savedLayout);
+                setEditing(false);
+              }}
+            >
+              取消
+            </button>
+            <button
+              className="btn btn-primary btn-sm"
+              type="button"
+              onClick={() => {
+                setSavedLayout(layout);
+                window.localStorage.setItem(OVERVIEW_STORAGE_KEY, JSON.stringify(layout));
+                setEditing(false);
+              }}
+            >
+              <Icon name="check" size={14} />
+              保存布局
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className={`overview-grid ${editing ? "is-editing" : ""}`}>
+        {(["left", "main", "right"] as OverviewColumn[]).map((column) => (
+          <div
+            key={column}
+            className={`overview-col overview-${column}`}
+            onDragOver={(event) => {
+              if (!editing) return;
+              event.preventDefault();
+              setDropTarget(column);
+            }}
+            onDrop={(event) => {
+              if (!editing) return;
+              event.preventDefault();
+              movePanel(column);
+            }}
+          >
+            {layout[column].map((id, index) => renderSlot(id, column, index))}
+            {editing ? <div className="overview-column-dropzone">拖放到此列</div> : null}
+          </div>
+        ))}
       </div>
     </div>
   );
