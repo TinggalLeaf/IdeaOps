@@ -41,7 +41,7 @@ jobs:
       - name: Generate Go platform matrix
         id: matrix
         run: |
-          matrix=$(go tool dist list | grep -Ev '^(aix/|dragonfly/|illumos/|ios/|js/|netbsd/|plan9/|solaris/|wasip1/|android/(386|amd64|arm)$|linux/(mips|mips64|mips64le|mipsle|ppc64)$|openbsd/(386|arm|ppc64|riscv64)$)' | jq -R -c 'split("/") | {goos:.[0],goarch:.[1]}' | jq -s -c .)
+          matrix='[{"goos":"android","goarch":"arm64"},{"goos":"darwin","goarch":"amd64"},{"goos":"darwin","goarch":"arm64"},{"goos":"freebsd","goarch":"386"},{"goos":"freebsd","goarch":"amd64"},{"goos":"freebsd","goarch":"arm"},{"goos":"freebsd","goarch":"arm64"},{"goos":"linux","goarch":"386"},{"goos":"linux","goarch":"amd64"},{"goos":"linux","goarch":"arm"},{"goos":"linux","goarch":"arm64"},{"goos":"linux","goarch":"loong64"},{"goos":"linux","goarch":"ppc64le"},{"goos":"linux","goarch":"riscv64"},{"goos":"linux","goarch":"s390x"},{"goos":"openbsd","goarch":"amd64"},{"goos":"openbsd","goarch":"arm64"},{"goos":"windows","goarch":"386"},{"goos":"windows","goarch":"amd64"},{"goos":"windows","goarch":"arm64"}]'
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - name: Store embedded frontend
         uses: actions/upload-artifact@v4
