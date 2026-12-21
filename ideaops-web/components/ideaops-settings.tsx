@@ -704,7 +704,7 @@ export function Integrations({
                   </small>
                 </div>
                 <div className="field">
-                  <label className="toggle-row" htmlFor="approval-required">
+                  <label className="toggle-row" aria-label="AI 结果需要人工审批">
                     <input
                       checked={ai.approvalRequired}
                       id="approval-required"
@@ -849,6 +849,117 @@ export function Integrations({
                   })
                 }
               />
+
+              <div className="field">
+                <label className="toggle-row" aria-label="登录失败要求图形验证码">
+                  <input
+                    checked={workspace.captchaEnabled}
+                    type="checkbox"
+                    onChange={(event) =>
+                      setWorkspace({
+                        ...workspace,
+                        captchaEnabled: event.target.checked,
+                      })
+                    }
+                  />
+                  <span>
+                    <strong>登录失败要求图形验证码</strong>
+                    <small>
+                      首次登录失败后，再次尝试需要输入图形验证码；与登录限流叠加防护暴力破解。
+                    </small>
+                  </span>
+                </label>
+              </div>
+              {workspace.captchaEnabled ? (
+                <div className="form-grid two">
+                  <div className="field">
+                    <label htmlFor="captcha-length">字符长度</label>
+                    <input
+                      id="captcha-length"
+                      max={8}
+                      min={4}
+                      type="number"
+                      value={workspace.captchaLength}
+                      onChange={(event) =>
+                        setWorkspace({
+                          ...workspace,
+                          captchaLength: Number(event.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="captcha-lines">干扰线</label>
+                    <select
+                      id="captcha-lines"
+                      value={workspace.captchaLines}
+                      onChange={(event) =>
+                        setWorkspace({
+                          ...workspace,
+                          captchaLines: Number(event.target.value),
+                        })
+                      }
+                    >
+                      <option value={0}>无干扰线</option>
+                      <option value={2}>曲线</option>
+                      <option value={4}>波浪线</option>
+                      <option value={8}>空心线</option>
+                      <option value={14}>全部组合</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="captcha-width">图片宽度（px）</label>
+                    <input
+                      id="captcha-width"
+                      max={400}
+                      min={200}
+                      type="number"
+                      value={workspace.captchaWidth}
+                      onChange={(event) =>
+                        setWorkspace({
+                          ...workspace,
+                          captchaWidth: Number(event.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="captcha-height">图片高度（px）</label>
+                    <input
+                      id="captcha-height"
+                      max={120}
+                      min={60}
+                      type="number"
+                      value={workspace.captchaHeight}
+                      onChange={(event) =>
+                        setWorkspace({
+                          ...workspace,
+                          captchaHeight: Number(event.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field span-2">
+                    <label htmlFor="captcha-noise">噪点数量（0–200）</label>
+                    <input
+                      id="captcha-noise"
+                      max={200}
+                      min={0}
+                      type="number"
+                      value={workspace.captchaNoise}
+                      onChange={(event) =>
+                        setWorkspace({
+                          ...workspace,
+                          captchaNoise: Number(event.target.value),
+                        })
+                      }
+                    />
+                    <small>
+                      字符集已剔除易混淆的 0/o/1/l/i；噪点和干扰线越多越难识别，请按实际体验调整。
+                    </small>
+                  </div>
+                </div>
+              ) : null}
               <div className="form-actions">
                 <button
                   className="btn btn-primary"

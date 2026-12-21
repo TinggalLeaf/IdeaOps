@@ -53,6 +53,9 @@ func (s *Server) startDocumentScheduler() {
 				continue
 			}
 			for _, project := range projects {
+				if project.DeliveryStage == "archived" {
+					continue
+				}
 				interval := time.Duration(s.documentIntervalForProject(project)) * time.Minute
 				if lastRun := lastRuns[project.ID]; !lastRun.IsZero() && now.Sub(lastRun) < interval {
 					continue
@@ -78,6 +81,9 @@ func (s *Server) runScheduledDocuments() {
 		return
 	}
 	for _, project := range projects {
+		if project.DeliveryStage == "archived" {
+			continue
+		}
 		version, created, err := s.generateDocumentForProject(project.ID, false)
 		if err != nil {
 			log.Printf("document scheduler %s: %v", project.ID, err)

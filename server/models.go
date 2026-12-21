@@ -13,6 +13,7 @@ type Server struct {
 	uploadDir   string
 	webhookMu   sync.Mutex
 	webhookSeen map[string]time.Time
+	loginGuard  *loginGuard
 }
 
 type AIConfig struct {
@@ -66,6 +67,12 @@ type WorkspaceSettings struct {
 	UploadMaxMB              int    `json:"uploadMaxMB"`
 	SessionHours             int    `json:"sessionHours"`
 	AllowMemberProjectCreate bool   `json:"allowMemberProjectCreate"`
+	CaptchaEnabled           bool   `json:"captchaEnabled"`
+	CaptchaLength            int    `json:"captchaLength"`
+	CaptchaWidth             int    `json:"captchaWidth"`
+	CaptchaHeight            int    `json:"captchaHeight"`
+	CaptchaNoise             int    `json:"captchaNoise"`
+	CaptchaLines             int    `json:"captchaLines"`
 }
 
 type AIJob struct {

@@ -29,7 +29,7 @@ func testServer(t *testing.T) *Server {
 	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{db: db, secret: []byte("test-secret"), uploadDir: t.TempDir(), webhookSeen: map[string]time.Time{}}
+	s := &Server{db: db, secret: []byte("test-secret"), uploadDir: t.TempDir(), webhookSeen: map[string]time.Time{}, loginGuard: newLoginGuard()}
 	if err := s.migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -967,6 +967,9 @@ func TestAIModelDiscovery(t *testing.T) {
 
 func TestPasswordChangeRotatesSessionsAndUsesConfiguredExpiry(t *testing.T) {
 	s := testServer(t)
+	if err := s.putSetting("captcha_enabled", "0"); err != nil {
+		t.Fatal(err)
+	}
 	admin := testUser(t, s, "admin@example.com")
 	if err := s.putSetting("session_hours", "2"); err != nil {
 		t.Fatal(err)
@@ -1872,5 +1875,245 @@ func TestRequirementPriorityLevels(t *testing.T) {
 	}
 	if got := create(map[string]any{"title": "非法需求", "priority": "P9"}); got.Priority != "P2" {
 		t.Fatalf("invalid priority fallback = %q", got.Priority)
+	}
+}
+
+func TestProjectClientCannotWriteCommentsOrRepository(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	projectID := createTestProject(t, s, admin, "客户权限项目")
+	adminToken := s.token(admin.ID, admin.Role)
+
+	addClient := func() (User, string) {
+		t.Helper()
+		client := addTestUser(t, s, "u-client-2", "客户乙", "client2@example.com", "guest")
+		body, _ := json.Marshal(map[string]any{"email": "client2@example.com"})
+		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/clients", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("add client status = %d: %s", res.Code, res.Body.String())
+		}
+		return client, s.token(client.ID, client.Role)
+	}
+	client, clientToken := addClient()
+
+	post := func(token, path, body string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		return res.Code
+	}
+
+	// 客户可以查看交付数据（验收需要），但不能写评论、改文件、改项目资料
+	if code := post(clientToken, "/api/projects/"+projectID+"/comments", `{"body":"客户留言"}`); code != http.StatusForbidden {
+		t.Fatalf("client comment status = %d", code)
+	}
+	patch := httptest.NewRequest(http.MethodPatch, "/api/projects/"+projectID, bytes.NewBufferString(`{"title":"劫持","summary":"x","description":"x"}`))
+	patch.Header.Set("Authorization", "Bearer "+clientToken)
+	patch.Header.Set("Content-Type", "application/json")
+	patchRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(patchRes, patch)
+	if patchRes.Code != http.StatusForbidden {
+		t.Fatalf("client project patch status = %d", patchRes.Code)
+	}
+	put := httptest.NewRequest(http.MethodPut, "/api/projects/"+projectID+"/files/content?path=hack.md", bytes.NewBufferString(`{"path":"hack.md","content":"x"}`))
+	put.Header.Set("Authorization", "Bearer "+clientToken)
+	put.Header.Set("Content-Type", "application/json")
+	putRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(putRes, put)
+	if putRes.Code != http.StatusForbidden {
+		t.Fatalf("client file write status = %d", putRes.Code)
+	}
+	// 团队成员仍正常
+	if code := post(adminToken, "/api/projects/"+projectID+"/comments", `{"body":"团队讨论"}`); code != http.StatusCreated {
+		t.Fatalf("admin comment status = %d", code)
+	}
+	project, _ := s.projectByID(projectID)
+	if len(project.Comments) != 1 || project.Comments[0].Author != admin.Name {
+		t.Fatalf("comments = %+v", project.Comments)
+	}
+	_ = client
+}
+
+func TestLoginRateLimitLocksAfterRepeatedFailures(t *testing.T) {
+	s := testServer(t)
+	if err := s.putSetting("captcha_enabled", "0"); err != nil {
+		t.Fatal(err)
+	}
+	attempt := func() int {
+		t.Helper()
+		body := bytes.NewBufferString(`{"email":"admin@example.com","password":"wrong-password"}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", body)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.login(res, req)
+		return res.Code
+	}
+	for index := 0; index < 5; index++ {
+		if code := attempt(); code != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d", index, code)
+		}
+	}
+	if code := attempt(); code != http.StatusTooManyRequests {
+		t.Fatalf("locked status = %d", code)
+	}
+	// 锁定期间即使密码正确也拒绝
+	body := bytes.NewBufferString(`{"email":"admin@example.com","password":"admin-password"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", body)
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	s.login(res, req)
+	if res.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked correct-password status = %d", res.Code)
+	}
+}
+
+func TestCommentLengthAndEvidenceURLValidation(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	projectID := createTestProject(t, s, admin, "输入校验项目")
+	token := s.token(admin.ID, admin.Role)
+	post := func(path, body string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		return res.Code
+	}
+	longBody, _ := json.Marshal(map[string]any{"body": strings.Repeat("字", 20001)})
+	if code := post("/api/projects/"+projectID+"/comments", string(longBody)); code != http.StatusBadRequest {
+		t.Fatalf("oversize comment status = %d", code)
+	}
+	if code := post("/api/projects/"+projectID+"/delivery/test-cases", `{"title":"用例"}`); code != http.StatusCreated {
+		t.Fatalf("test case status = %d", code)
+	}
+	var cases []TestCase
+	_ = json.Unmarshal(func() []byte {
+		req := httptest.NewRequest(http.MethodGet, "/api/projects/"+projectID+"/delivery/test-cases", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		return res.Body.Bytes()
+	}(), &cases)
+	badURL, _ := json.Marshal(map[string]any{"outcome": "pass", "screenshotUrl": "javascript:alert(1)"})
+	if code := post("/api/projects/"+projectID+"/delivery/test-cases/"+cases[0].ID+"/results", string(badURL)); code != http.StatusBadRequest {
+		t.Fatalf("javascript screenshot url status = %d", code)
+	}
+	goodURL, _ := json.Marshal(map[string]any{"outcome": "pass", "screenshotUrl": "/uploads/evidence.png"})
+	if code := post("/api/projects/"+projectID+"/delivery/test-cases/"+cases[0].ID+"/results", string(goodURL)); code != http.StatusCreated {
+		t.Fatalf("uploads screenshot url status = %d", code)
+	}
+}
+
+func TestCaptchaRequiredAfterFirstFailure(t *testing.T) {
+	s := testServer(t)
+	login := func(body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.login(res, req)
+		var payload map[string]any
+		_ = json.Unmarshal(res.Body.Bytes(), &payload)
+		return res.Code, payload
+	}
+	// 首次失败：401 且提示下次需要验证码
+	code, payload := login(`{"email":"admin@example.com","password":"bad"}`)
+	if code != http.StatusUnauthorized || payload["captchaRequired"] != true {
+		t.Fatalf("first failure: code=%d payload=%v", code, payload)
+	}
+	// 第二次不带验证码：401 且要求验证码（前端据此展示验证码输入）
+	code, payload = login(`{"email":"admin@example.com","password":"bad"}`)
+	if code != http.StatusUnauthorized || payload["captchaRequired"] != true {
+		t.Fatalf("missing captcha: code=%d payload=%v", code, payload)
+	}
+	// 错误验证码：同样 401 + captchaRequired
+	code, payload = login(`{"email":"admin@example.com","password":"bad","captchaId":"x","captchaValue":"zzzz"}`)
+	if code != http.StatusUnauthorized || payload["captchaRequired"] != true {
+		t.Fatalf("wrong captcha: code=%d payload=%v", code, payload)
+	}
+	// 正确验证码 + 错误密码：401 且一次性销毁
+	if err := captchaStore.Set("fixed-id", "abcd"); err != nil {
+		t.Fatal(err)
+	}
+	code, payload = login(`{"email":"admin@example.com","password":"bad","captchaId":"fixed-id","captchaValue":"abcd"}`)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("wrong password with captcha status = %d", code)
+	}
+	code, payload = login(`{"email":"admin@example.com","password":"admin-password","captchaId":"fixed-id","captchaValue":"abcd"}`)
+	if code != http.StatusUnauthorized || payload["captchaRequired"] != true {
+		t.Fatalf("reused captcha: code=%d payload=%v", code, payload)
+	}
+	// 正确验证码 + 正确密码：登录成功并清空失败记录
+	if err := captchaStore.Set("fixed-id-2", "wxyz"); err != nil {
+		t.Fatal(err)
+	}
+	code, _ = login(`{"email":"admin@example.com","password":"admin-password","captchaId":"fixed-id-2","captchaValue":"wxyz"}`)
+	if code != http.StatusOK {
+		t.Fatalf("correct login status = %d", code)
+	}
+	code, payload = login(`{"email":"admin@example.com","password":"bad"}`)
+	if payload["captchaRequired"] != true {
+		t.Fatalf("captchaRequired after success+failure = %v", payload)
+	}
+}
+
+func TestCaptchaCanBeDisabledAndEndpointGeneratesImage(t *testing.T) {
+	s := testServer(t)
+	// 签发验证码图片
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/captcha", nil)
+	res := httptest.NewRecorder()
+	s.serveCaptcha(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("captcha endpoint status = %d", res.Code)
+	}
+	var captchaPayload struct {
+		CaptchaID string `json:"captchaId"`
+		Image     string `json:"image"`
+	}
+	_ = json.Unmarshal(res.Body.Bytes(), &captchaPayload)
+	if captchaPayload.CaptchaID == "" || !strings.HasPrefix(captchaPayload.Image, "data:image/png;base64,") {
+		t.Fatalf("captcha payload invalid: %+v", captchaPayload)
+	}
+	// 关闭验证码后失败重试不再要求
+	if err := s.putSetting("captcha_enabled", "0"); err != nil {
+		t.Fatal(err)
+	}
+	login := func(body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.login(res, req)
+		var payload map[string]any
+		_ = json.Unmarshal(res.Body.Bytes(), &payload)
+		return res.Code, payload
+	}
+	if code, _ := login(`{"email":"admin@example.com","password":"bad"}`); code != http.StatusUnauthorized {
+		t.Fatalf("first failure status = %d", code)
+	}
+	code, payload := login(`{"email":"admin@example.com","password":"bad"}`)
+	if code != http.StatusUnauthorized || payload["captchaRequired"] != false {
+		t.Fatalf("disabled captcha: code=%d payload=%v", code, payload)
+	}
+	// 非法干扰线选项被拒绝
+	settings := s.workspaceSettings()
+	settings.CaptchaLines = 3
+	encoded, _ := json.Marshal(settings)
+	req = httptest.NewRequest(http.MethodPut, "/api/settings/workspace", bytes.NewReader(encoded))
+	req.Header.Set("Authorization", "Bearer "+s.token(testUser(t, s, "admin@example.com").ID, "admin"))
+	req.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	s.withAdmin(s.updateWorkspace)(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("invalid lines option status = %d", res.Code)
 	}
 }

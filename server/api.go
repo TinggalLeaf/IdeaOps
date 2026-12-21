@@ -24,17 +24,36 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email        string `json:"email"`
+		Password     string `json:"password"`
+		CaptchaID    string `json:"captchaId"`
+		CaptchaValue string `json:"captchaValue"`
 	}
 	if !decodeJSON(w, r, &input) || input.Email == "" || input.Password == "" {
 		return
 	}
-	user, err := s.userByEmail(strings.ToLower(strings.TrimSpace(input.Email)))
-	if errors.Is(err, sql.ErrNoRows) || err != nil || !user.Active || !checkPassword(user.PasswordHash, input.Password) {
-		writeError(w, http.StatusUnauthorized, "邮箱或密码错误")
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+	if s.loginGuard.locked(email) {
+		writeError(w, http.StatusTooManyRequests, "尝试次数过多，账号已临时锁定，请 10 分钟后再试")
 		return
 	}
+	if s.captchaRequiredFor(email) && !s.verifyCaptcha(input.CaptchaID, input.CaptchaValue) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":           "请输入图形验证码",
+			"captchaRequired": true,
+		})
+		return
+	}
+	user, err := s.userByEmail(email)
+	if errors.Is(err, sql.ErrNoRows) || err != nil || !user.Active || !checkPassword(user.PasswordHash, input.Password) {
+		s.loginGuard.failure(email)
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":           "邮箱或密码错误",
+			"captchaRequired": s.captchaRequiredFor(email),
+		})
+		return
+	}
+	s.loginGuard.success(email)
 	user.LastSeen = time.Now().Format("2006-01-02 15:04")
 	_, _ = s.db.Exec("UPDATE users SET last_seen=? WHERE id=?", user.LastSeen, user.ID)
 	s.audit(user.Name, "auth.login", user.ID, "登录工作区")
@@ -409,6 +428,11 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 		writeError(w, http.StatusNotFound, "项目不存在")
 		return
 	}
+	current, err := s.currentUser(r)
+	if err != nil || !s.canAccessTeam(current, project.TeamID) {
+		writeError(w, http.StatusForbidden, "只有团队成员可以参与讨论")
+		return
+	}
 	var input struct {
 		Body    string `json:"body"`
 		ReplyTo string `json:"replyTo"`
@@ -416,9 +440,13 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 	if !decodeJSON(w, r, &input) || strings.TrimSpace(input.Body) == "" {
 		return
 	}
-	current, _ := s.currentUser(r)
+	input.Body = strings.TrimSpace(input.Body)
+	if len([]rune(input.Body)) > 20000 {
+		writeError(w, http.StatusBadRequest, "评论内容不能超过 20000 字")
+		return
+	}
 	commentID := fmt.Sprintf("c-%d", time.Now().UnixNano())
-	_, err = s.db.Exec("INSERT INTO comments(id,project_id,author,author_id,initials,body,created_at,is_ai) VALUES(?,?,?,?,?,?,?,0)", commentID, id, current.Name, current.ID, current.Initials, strings.TrimSpace(input.Body), "刚刚")
+	_, err = s.db.Exec("INSERT INTO comments(id,project_id,author,author_id,initials,body,created_at,is_ai) VALUES(?,?,?,?,?,?,?,0)", commentID, id, current.Name, current.ID, current.Initials, input.Body, "刚刚")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -435,13 +463,19 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request, id string
 	aiStatus := "disabled"
 	jobID := ""
 	if s.aiReady() && s.aiConfig().CommentReply && strings.Contains(strings.ToLower(input.Body), "@ai") {
-		aiStatus = "queued"
-		jobID, err = s.queueAIJob(id, "comment")
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+		var pending int
+		_ = s.db.QueryRow("SELECT COUNT(*) FROM ai_jobs WHERE project_id=? AND kind='comment' AND status IN ('queued','running')", id).Scan(&pending)
+		if pending >= 5 {
+			s.addNotification("AI 回复暂不可用", project.Title+" · 项目内排队中的 AI 任务过多，请稍后再试", "comment", false, id)
+		} else {
+			aiStatus = "queued"
+			jobID, err = s.queueAIJob(id, "comment")
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			go s.runCommentReplyJob(jobID, id, commentID, current)
 		}
-		go s.runCommentReplyJob(jobID, id, commentID, current)
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": commentID, "aiStatus": aiStatus, "jobId": jobID})
 }
@@ -486,6 +520,10 @@ func (s *Server) createDocument(w http.ResponseWriter, r *http.Request, id strin
 	if !decodeJSON(w, r, &input) || strings.TrimSpace(input.Content) == "" {
 		return
 	}
+	if len([]rune(input.Content)) > 100000 {
+		writeError(w, http.StatusBadRequest, "文档内容不能超过 100000 字")
+		return
+	}
 	current, _ := s.currentUser(r)
 	var count int
 	_ = s.db.QueryRow("SELECT COUNT(*) FROM document_versions WHERE project_id=?", id).Scan(&count)
@@ -519,6 +557,10 @@ func (s *Server) createDesignDocument(w http.ResponseWriter, r *http.Request, id
 		ChangeSummary string `json:"changeSummary"`
 	}
 	if !decodeJSON(w, r, &input) || strings.TrimSpace(input.Content) == "" {
+		return
+	}
+	if len([]rune(input.Content)) > 100000 {
+		writeError(w, http.StatusBadRequest, "设计文档内容不能超过 100000 字")
 		return
 	}
 	current, _ := s.currentUser(r)

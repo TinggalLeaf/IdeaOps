@@ -37,6 +37,10 @@ func main() {
 		secret:      []byte(envOr("IDEAOPS_JWT_SECRET", defaultSecret)),
 		uploadDir:   uploadDir,
 		webhookSeen: map[string]time.Time{},
+		loginGuard:  newLoginGuard(),
+	}
+	if os.Getenv("IDEAOPS_JWT_SECRET") == "" {
+		log.Printf("警告：未设置 IDEAOPS_JWT_SECRET，正在使用内置开发密钥；生产环境请务必配置独立密钥")
 	}
 	if err := server.migrate(); err != nil {
 		log.Fatal(err)
@@ -48,6 +52,7 @@ func main() {
 	wrap := func(handler http.HandlerFunc) gin.HandlerFunc { return gin.WrapH(handler) }
 	router.GET("/api/health", wrap(server.health))
 	router.POST("/api/auth/login", wrap(server.login))
+	router.GET("/api/auth/captcha", wrap(server.serveCaptcha))
 	router.POST("/api/auth/register", wrap(server.register))
 	router.POST("/api/auth/password", wrap(server.withAuth(server.changePassword)))
 	router.GET("/api/bootstrap", wrap(server.withAuth(server.bootstrap)))

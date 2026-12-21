@@ -235,8 +235,8 @@ export function RepositoryBrowser({
         <form className="repository-create" onSubmit={create}>
           <Icon name={createType === "file" ? "file" : "folder"} size={16} />
           <input
+            ref={(node) => node?.focus()}
             aria-label={createType === "file" ? "新文件路径" : "新文件夹路径"}
-            autoFocus
             placeholder={
               createType === "file" ? "docs/DESIGN.md" : "docs/specs"
             }

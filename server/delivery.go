@@ -31,6 +31,14 @@ func validPipelineStage(stage string) bool {
 	return false
 }
 
+// validScreenshotURL 只允许站内上传路径或 http(s) 地址，防止 javascript: 等协议进入证据链接。
+func validScreenshotURL(value string) bool {
+	if strings.HasPrefix(value, "/uploads/") && !strings.Contains(value, "..") {
+		return true
+	}
+	return validAbsoluteHTTPURL(value)
+}
+
 func (s *Server) setPipelineStage(projectID, stage string) {
 	_, _ = s.db.Exec("UPDATE projects SET delivery_stage=?,updated_at='刚刚' WHERE id=?", stage, projectID)
 }
@@ -168,6 +176,15 @@ func (input requirementInput) normalize() requirementInput {
 	input.Title = strings.TrimSpace(input.Title)
 	input.Body = strings.TrimSpace(input.Body)
 	input.AcceptanceCriteria = strings.TrimSpace(input.AcceptanceCriteria)
+	if len([]rune(input.Title)) > 200 {
+		input.Title = string([]rune(input.Title)[:200])
+	}
+	if len([]rune(input.Body)) > 20000 {
+		input.Body = string([]rune(input.Body)[:20000])
+	}
+	if len([]rune(input.AcceptanceCriteria)) > 20000 {
+		input.AcceptanceCriteria = string([]rune(input.AcceptanceCriteria)[:20000])
+	}
 	input.Priority = strings.ToUpper(strings.TrimSpace(input.Priority))
 	switch input.Priority {
 	case "P0", "P1", "P2", "P3", "P4":
@@ -490,6 +507,10 @@ func (s *Server) createDelivery(w http.ResponseWriter, r *http.Request, project 
 		writeError(w, http.StatusBadRequest, "交付说明标题不能为空")
 		return
 	}
+	if len([]rune(input.Title)) > 200 || len([]rune(input.Description)) > 20000 {
+		writeError(w, http.StatusBadRequest, "交付说明超出长度限制")
+		return
+	}
 	_ = s.ensureProjectRepository(project)
 	files, err := s.repositoryFiles(project.ID)
 	if err != nil {
@@ -618,6 +639,10 @@ func (s *Server) changeOrdersRoute(w http.ResponseWriter, r *http.Request, proje
 		if !decodeJSON(w, r, &input) || strings.TrimSpace(input.Title) == "" {
 			return
 		}
+		if len([]rune(input.Title)) > 200 || len([]rune(input.Reason)) > 20000 || len([]rune(input.Workload)) > 100 || len([]rune(input.CostImpact)) > 100 || len([]rune(input.ScheduleImpact)) > 100 {
+			writeError(w, http.StatusBadRequest, "变更单内容超出长度限制")
+			return
+		}
 		id := fmt.Sprintf("co-%d", time.Now().UnixNano())
 		_, err := s.db.Exec(`INSERT INTO change_orders(id,project_id,requirement_id,title,reason,workload,cost_impact,schedule_impact,status,proposed_by,created_at)
 			VALUES(?,?,?,?,?,?,?,?,'pending',?,?)`, id, project.ID, input.RequirementID, strings.TrimSpace(input.Title), strings.TrimSpace(input.Reason),
@@ -703,6 +728,10 @@ func (s *Server) testCasesRoute(w http.ResponseWriter, r *http.Request, project 
 		if !decodeJSON(w, r, &input) || strings.TrimSpace(input.Title) == "" {
 			return
 		}
+		if len([]rune(input.Title)) > 200 || len([]rune(input.Steps)) > 20000 || len([]rune(input.Expected)) > 20000 {
+			writeError(w, http.StatusBadRequest, "测试用例内容超出长度限制")
+			return
+		}
 		id := fmt.Sprintf("tc-%d", time.Now().UnixNano())
 		_, err := s.db.Exec("INSERT INTO test_cases(id,project_id,requirement_id,title,steps,expected,source,created_at) VALUES(?,?,?,?,?,?,'manual',?)",
 			id, project.ID, input.RequirementID, strings.TrimSpace(input.Title), strings.TrimSpace(input.Steps), strings.TrimSpace(input.Expected), nowStamp())
@@ -759,6 +788,17 @@ func (s *Server) recordTestResult(w http.ResponseWriter, r *http.Request, projec
 	}
 	if input.Outcome != "pass" && input.Outcome != "fail" {
 		writeError(w, http.StatusBadRequest, "测试结果只能是 pass 或 fail")
+		return
+	}
+	input.Note = strings.TrimSpace(input.Note)
+	input.Log = strings.TrimSpace(input.Log)
+	input.ScreenshotURL = strings.TrimSpace(input.ScreenshotURL)
+	if len([]rune(input.Note)) > 20000 || len([]rune(input.Log)) > 50000 {
+		writeError(w, http.StatusBadRequest, "测试证据内容超出长度限制")
+		return
+	}
+	if input.ScreenshotURL != "" && !validScreenshotURL(input.ScreenshotURL) {
+		writeError(w, http.StatusBadRequest, "截图地址必须是 /uploads/ 路径或有效的 HTTP(S) 地址")
 		return
 	}
 	var runNo int

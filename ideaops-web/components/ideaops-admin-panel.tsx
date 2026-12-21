@@ -819,7 +819,7 @@ export function AdminPanel() {
                     <p>新成员默认以团队成员身份加入，可稍后在团队管理中调整角色。</p>
                     <div>
                       {state.teams.map((team) => (
-                        <label key={team.id} className="member-option">
+                        <label key={team.id} className="member-option" aria-label={team.name}>
                           <input
                             checked={formTeams.includes(team.id)}
                             type="checkbox"
@@ -888,7 +888,7 @@ export function AdminPanel() {
                   <p>保留已有团队角色；下方角色仅用于新加入的团队。取消勾选会移除团队关系。</p>
                   <div>
                     {state.teams.map((team) => (
-                      <label key={team.id} className="member-option">
+                      <label key={team.id} className="member-option" aria-label={team.name}>
                         <input
                           checked={formTeams.includes(team.id)}
                           type="checkbox"

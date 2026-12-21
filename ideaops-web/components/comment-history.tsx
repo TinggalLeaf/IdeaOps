@@ -36,6 +36,8 @@ export function CommentHistoryModal({
   }, [projectId, commentId]);
 
   return (
+    // 点击 dialog 自身即点击遮罩背景（::backdrop），用于点击背景关闭。
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={ref}
       className="comment-history-dialog"
