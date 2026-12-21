@@ -223,7 +223,9 @@ export function NewProjectPage() {
                 <MarkdownComposer
                   defaultMode="split"
                   label="项目正文"
-                  placeholder="# 我想解决什么问题？\n\n用简单陈述开始，或补充用户、流程、风险和验收标准…"
+                  placeholder={
+                    "# 我想解决什么问题？\n\n用简单陈述开始，或补充用户、流程、风险和验收标准…"
+                  }
                   rows={20}
                   value={description}
                   onChange={setDescription}
