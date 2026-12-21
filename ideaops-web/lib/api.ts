@@ -1,16 +1,29 @@
 import type {
+  AcceptanceItem,
+  AcceptanceLog,
   AISettings,
   AISettingsInput,
   AppState,
+  Approval,
   AuditLog,
+  ChangeOrder,
   Comment,
   CommentHistory,
+  Delivery,
+  DeliveryBoard,
+  DeliveryStage,
   DocumentVersion,
+  Milestone,
   Project,
   ProjectStatus,
+  ProjectTask,
   RepositoryFile,
+  Requirement,
+  RequirementVersion,
   Team,
   TeamDetail,
+  TestCase,
+  TestResult,
   User,
   UserRole,
   WorkspaceSettings,
@@ -57,6 +70,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   return (await response.json()) as T;
 }
+
+export type RequirementInput = {
+  title?: string;
+  body?: string;
+  acceptanceCriteria?: string;
+  priority?: string;
+  changeSummary?: string;
+};
 
 export const api = {
   async login(email: string, password: string) {
@@ -237,6 +258,201 @@ export const api = {
     return request<Project>(`/projects/${id}/graduate`, {
       method: "POST",
     });
+  },
+
+  deliveryBoard(id: string) {
+    return request<DeliveryBoard>(`/projects/${id}/delivery`);
+  },
+
+  createRequirement(id: string, input: RequirementInput) {
+    return request<Requirement[]>(`/projects/${id}/delivery/requirements`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateRequirement(id: string, reqId: string, input: RequirementInput) {
+    return request<Requirement>(
+      `/projects/${id}/delivery/requirements/${reqId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  deleteRequirement(id: string, reqId: string) {
+    return request<void>(`/projects/${id}/delivery/requirements/${reqId}`, {
+      method: "DELETE",
+    });
+  },
+
+  confirmRequirement(id: string, reqId: string) {
+    return request<Requirement>(
+      `/projects/${id}/delivery/requirements/${reqId}/confirm`,
+      { method: "POST" },
+    );
+  },
+
+  requirementVersions(id: string, reqId: string) {
+    return request<RequirementVersion[]>(
+      `/projects/${id}/delivery/requirements/${reqId}/versions`,
+    );
+  },
+
+  saveTask(
+    id: string,
+    input: Partial<ProjectTask> & { title: string },
+    taskId?: string,
+  ) {
+    return request<ProjectTask[]>(
+      `/projects/${id}/delivery/tasks${taskId ? `/${taskId}` : ""}`,
+      { method: taskId ? "PATCH" : "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  deleteTask(id: string, taskId: string) {
+    return request<void>(`/projects/${id}/delivery/tasks/${taskId}`, {
+      method: "DELETE",
+    });
+  },
+
+  saveMilestone(
+    id: string,
+    input: Partial<Milestone> & { title: string },
+    milestoneId?: string,
+  ) {
+    return request<Milestone[]>(
+      `/projects/${id}/delivery/milestones${milestoneId ? `/${milestoneId}` : ""}`,
+      { method: milestoneId ? "PATCH" : "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  deleteMilestone(id: string, milestoneId: string) {
+    return request<void>(`/projects/${id}/delivery/milestones/${milestoneId}`, {
+      method: "DELETE",
+    });
+  },
+
+  createDelivery(
+    id: string,
+    input: { milestoneId?: string; title: string; description?: string },
+  ) {
+    return request<Delivery>(`/projects/${id}/delivery/deliveries`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deliveryDetail(id: string, deliveryId: string) {
+    return request<{ delivery: Delivery; logs: AcceptanceLog[] }>(
+      `/projects/${id}/delivery/deliveries/${deliveryId}`,
+    );
+  },
+
+  reviewDelivery(
+    id: string,
+    deliveryId: string,
+    action: "accept" | "reject",
+    note: string,
+  ) {
+    return request<Delivery>(
+      `/projects/${id}/delivery/deliveries/${deliveryId}/${action}`,
+      { method: "POST", body: JSON.stringify({ note }) },
+    );
+  },
+
+  createChangeOrder(id: string, input: Partial<ChangeOrder>) {
+    return request<ChangeOrder[]>(`/projects/${id}/delivery/change-orders`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  decideChangeOrder(id: string, orderId: string, approve: boolean) {
+    return request<ChangeOrder[]>(
+      `/projects/${id}/delivery/change-orders/${orderId}`,
+      { method: "POST", body: JSON.stringify({ approve }) },
+    );
+  },
+
+  createTestCase(id: string, input: Partial<TestCase> & { title: string }) {
+    return request<TestCase[]>(`/projects/${id}/delivery/test-cases`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteTestCase(id: string, caseId: string) {
+    return request<void>(`/projects/${id}/delivery/test-cases/${caseId}`, {
+      method: "DELETE",
+    });
+  },
+
+  recordTestResult(
+    id: string,
+    caseId: string,
+    input: Partial<TestResult> & { outcome: "pass" | "fail" },
+  ) {
+    return request<TestResult[]>(
+      `/projects/${id}/delivery/test-cases/${caseId}/results`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  testResults(id: string, caseId: string) {
+    return request<TestResult[]>(
+      `/projects/${id}/delivery/test-cases/${caseId}/results`,
+    );
+  },
+
+  fixTestCase(id: string, caseId: string) {
+    return request<TestResult[]>(
+      `/projects/${id}/delivery/test-cases/${caseId}/fix`,
+      { method: "POST" },
+    );
+  },
+
+  decideApproval(id: string, approvalId: string, approve: boolean, note = "") {
+    return request<Approval[]>(
+      `/projects/${id}/delivery/approvals/${approvalId}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ approve, note }),
+      },
+    );
+  },
+
+  addProjectClient(id: string, email: string) {
+    return request<string[]>(`/projects/${id}/delivery/clients`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  setPipelineStage(id: string, stage: DeliveryStage) {
+    return request<Project>(`/projects/${id}/delivery/pipeline`, {
+      method: "POST",
+      body: JSON.stringify({ stage }),
+    });
+  },
+
+  runAIBreakdown(id: string) {
+    return request<{ status: string; jobId: string }>(
+      `/projects/${id}/delivery/ai/breakdown`,
+      { method: "POST" },
+    );
+  },
+
+  runAITestGen(id: string) {
+    return request<{ status: string; jobId: string }>(
+      `/projects/${id}/delivery/ai/testcases`,
+      { method: "POST" },
+    );
+  },
+
+  acceptanceQueue() {
+    return request<AcceptanceItem[]>("/acceptance");
   },
 
   saveDocument(id: string, content: string, changeSummary: string) {

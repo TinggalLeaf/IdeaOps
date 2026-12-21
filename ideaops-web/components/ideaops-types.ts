@@ -1,5 +1,16 @@
 export type ProjectStatus = "idea" | "analysis" | "doing" | "done" | "paused";
 export type ProjectPhase = "design" | "development";
+export type DeliveryStage =
+  | "intake"
+  | "breakdown"
+  | "confirmation"
+  | "development"
+  | "testing"
+  | "delivery"
+  | "acceptance"
+  | "change"
+  | "redelivery"
+  | "archived";
 export type UserRole = "admin" | "member" | "guest";
 export type TeamRole = "owner" | "member" | "admin";
 
@@ -91,6 +102,7 @@ export type Project = {
   description: string;
   status: ProjectStatus;
   phase: ProjectPhase;
+  deliveryStage: DeliveryStage;
   tags: string[];
   owner: string;
   ownerId: string;
@@ -104,6 +116,173 @@ export type Project = {
   designVersions: DocumentVersion[];
   documentIntervalMinutes?: number | null;
 };
+
+export type Requirement = {
+  id: string;
+  projectId: string;
+  title: string;
+  body: string;
+  acceptanceCriteria: string;
+  priority: "P0" | "P1" | "P2" | "P3" | "P4";
+  status: "draft" | "confirmed";
+  source: "manual" | "ai";
+  version: number;
+  confirmedBy: string;
+  confirmedAt: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type RequirementVersion = {
+  id: string;
+  requirementId: string;
+  projectId: string;
+  version: number;
+  title: string;
+  body: string;
+  acceptanceCriteria: string;
+  changeSummary: string;
+  changedBy: string;
+  createdAt: string;
+};
+
+export type ProjectTask = {
+  id: string;
+  projectId: string;
+  requirementId: string;
+  title: string;
+  status: "todo" | "doing" | "done";
+  assignee: string;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type Milestone = {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string;
+  dueDate: string;
+  done: boolean;
+  overdue: boolean;
+  createdAt: string;
+};
+
+export type DeliveryFile = {
+  path: string;
+  content: string;
+};
+
+export type Delivery = {
+  id: string;
+  projectId: string;
+  milestoneId: string;
+  version: string;
+  title: string;
+  description: string;
+  snapshot: DeliveryFile[];
+  status: "draft" | "delivered" | "accepted" | "rejected";
+  deliveredBy: string;
+  deliveredAt: string;
+  feedback: string;
+  createdAt: string;
+};
+
+export type AcceptanceLog = {
+  id: string;
+  deliveryId: string;
+  projectId: string;
+  action: "accepted" | "rejected";
+  actor: string;
+  note: string;
+  createdAt: string;
+};
+
+export type ChangeOrder = {
+  id: string;
+  projectId: string;
+  requirementId: string;
+  title: string;
+  reason: string;
+  workload: string;
+  costImpact: string;
+  scheduleImpact: string;
+  status: "pending" | "approved" | "rejected";
+  proposedBy: string;
+  decidedBy: string;
+  decidedAt: string;
+  createdAt: string;
+};
+
+export type TestCase = {
+  id: string;
+  projectId: string;
+  requirementId: string;
+  title: string;
+  steps: string;
+  expected: string;
+  source: "manual" | "ai";
+  status: "untested" | "pass" | "fail" | "fixed";
+  createdAt: string;
+};
+
+export type TestResult = {
+  id: string;
+  caseId: string;
+  projectId: string;
+  runNo: number;
+  outcome: "pass" | "fail";
+  note: string;
+  log: string;
+  screenshotUrl: string;
+  fixedBy: string;
+  fixedAt: string;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type Approval = {
+  id: string;
+  projectId: string;
+  kind: "requirement_breakdown" | "test_generation";
+  payload: {
+    requirements?: Array<{
+      title: string;
+      body: string;
+      acceptanceCriteria: string;
+      priority: string;
+    }>;
+    tasks?: Array<{ requirementTitle: string; title: string }>;
+    cases?: Array<{
+      requirementTitle: string;
+      title: string;
+      steps: string;
+      expected: string;
+    }>;
+  };
+  status: "pending" | "approved" | "rejected";
+  note: string;
+  requestedBy: string;
+  decidedBy: string;
+  createdAt: string;
+  decidedAt: string;
+};
+
+export type DeliveryBoard = {
+  requirements: Requirement[];
+  tasks: ProjectTask[];
+  milestones: Milestone[];
+  deliveries: Delivery[];
+  changeOrders: ChangeOrder[];
+  testCases: TestCase[];
+  approvals: Approval[];
+  clients: string[];
+  stage: DeliveryStage;
+  blockingFailures: string[];
+};
+
+export type AcceptanceItem = Delivery & { projectTitle: string };
 
 export type Notification = {
   id: string;
@@ -145,11 +324,14 @@ export type AISettings = {
   analysisPrompt: string;
   documentPrompt: string;
   designDocumentPrompt: string;
+  breakdownPrompt: string;
+  testGenPrompt: string;
   autoAnalyze: boolean;
   autoDocument: boolean;
   commentReply: boolean;
   searchEnabled: boolean;
   searchApiKeyConfigured: boolean;
+  approvalRequired: boolean;
 };
 
 export type AISettingsInput = Omit<
@@ -166,7 +348,7 @@ export type AIJob = {
   id: string;
   projectId: string;
   projectTitle: string;
-  kind: "analysis" | "comment" | "document";
+  kind: "analysis" | "comment" | "document" | "breakdown" | "testgen";
   status: "queued" | "running" | "succeeded" | "failed";
   error: string;
   createdAt: string;

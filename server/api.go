@@ -98,7 +98,7 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current, err := s.currentUser(r)
-	if err != nil || !s.canAccessProject(current, project) {
+	if err != nil || (!s.canAccessProject(current, project) && !s.isProjectClient(current.ID, project.ID)) {
 		writeError(w, http.StatusNotFound, "项目不存在或你无权访问")
 		return
 	}
@@ -169,6 +169,10 @@ func (s *Server) projectRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 5 && parts[3] == "design" && parts[4] == "generate" && r.Method == http.MethodPost {
 		s.generateDocument(w, r, id)
+		return
+	}
+	if len(parts) >= 4 && parts[3] == "delivery" {
+		s.deliverProject(w, r, project, parts)
 		return
 	}
 	writeError(w, http.StatusNotFound, "接口不存在")
@@ -377,6 +381,10 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, id string
 	defer tx.Rollback()
 	for _, query := range []string{
 		"DELETE FROM comment_history WHERE project_id=?", "DELETE FROM comments WHERE project_id=?", "DELETE FROM document_versions WHERE project_id=?", "DELETE FROM design_versions WHERE project_id=?", "DELETE FROM project_files WHERE project_id=?",
+		"DELETE FROM requirement_versions WHERE project_id=?", "DELETE FROM requirements WHERE project_id=?", "DELETE FROM tasks WHERE project_id=?",
+		"DELETE FROM milestones WHERE project_id=?", "DELETE FROM deliveries WHERE project_id=?", "DELETE FROM acceptance_logs WHERE project_id=?",
+		"DELETE FROM change_orders WHERE project_id=?", "DELETE FROM test_results WHERE project_id=?", "DELETE FROM test_cases WHERE project_id=?",
+		"DELETE FROM approvals WHERE project_id=?", "DELETE FROM project_clients WHERE project_id=?",
 		"DELETE FROM project_members WHERE project_id=?", "DELETE FROM ai_jobs WHERE project_id=?",
 		"DELETE FROM projects WHERE id=?",
 	} {
@@ -642,6 +650,33 @@ func (s *Server) activeProjectMembers(requested []string, owner, teamID string) 
 func (s *Server) canEditProject(r *http.Request, project Project) bool {
 	current, err := s.currentUser(r)
 	return err == nil && s.canAccessProject(current, project)
+}
+
+// acceptanceWorkbench 客户验收工作台：客户用户待验收的交付包列表。
+func (s *Server) acceptanceWorkbench(w http.ResponseWriter, r *http.Request) {
+	current, err := s.currentUser(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "用户不存在")
+		return
+	}
+	deliveries, err := s.pendingDeliveriesForUser(current.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	type acceptanceItem struct {
+		Delivery
+		ProjectTitle string `json:"projectTitle"`
+	}
+	items := make([]acceptanceItem, 0, len(deliveries))
+	for _, item := range deliveries {
+		entry := acceptanceItem{Delivery: item}
+		if project, err := s.projectByID(item.ProjectID); err == nil {
+			entry.ProjectTitle = project.Title
+		}
+		items = append(items, entry)
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, _ *http.Request) {

@@ -56,6 +56,69 @@ CREATE TABLE IF NOT EXISTS design_versions (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL,
   author TEXT NOT NULL, content TEXT NOT NULL, change_summary TEXT NOT NULL, source_comment_count INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS requirements (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '', acceptance_criteria TEXT NOT NULL DEFAULT '',
+  priority TEXT NOT NULL DEFAULT 'P1', status TEXT NOT NULL DEFAULT 'draft', source TEXT NOT NULL DEFAULT 'manual',
+  version INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL DEFAULT '', confirmed_by TEXT NOT NULL DEFAULT '', confirmed_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS requirement_versions (
+  id TEXT PRIMARY KEY, requirement_id TEXT NOT NULL, project_id TEXT NOT NULL,
+  version INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, acceptance_criteria TEXT NOT NULL DEFAULT '',
+  change_summary TEXT NOT NULL DEFAULT '', changed_by TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, requirement_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo', assignee TEXT NOT NULL DEFAULT '',
+  sort INTEGER NOT NULL DEFAULT 0, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS milestones (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '',
+  done INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, milestone_id TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  snapshot TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
+  delivered_by TEXT NOT NULL DEFAULT '', delivered_at TEXT NOT NULL DEFAULT '',
+  feedback TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS acceptance_logs (
+  id TEXT PRIMARY KEY, delivery_id TEXT NOT NULL, project_id TEXT NOT NULL,
+  action TEXT NOT NULL, actor TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS change_orders (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, requirement_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', workload TEXT NOT NULL DEFAULT '',
+  cost_impact TEXT NOT NULL DEFAULT '', schedule_impact TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending', proposed_by TEXT NOT NULL DEFAULT '',
+  decided_by TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS test_cases (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, requirement_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL, steps TEXT NOT NULL DEFAULT '', expected TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'manual', status TEXT NOT NULL DEFAULT 'untested',
+  sort INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS test_results (
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL, project_id TEXT NOT NULL,
+  run_no INTEGER NOT NULL DEFAULT 1, outcome TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  log TEXT NOT NULL DEFAULT '', screenshot_url TEXT NOT NULL DEFAULT '',
+  fixed_by TEXT NOT NULL DEFAULT '', fixed_at TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',
+  requested_by TEXT NOT NULL DEFAULT 'AI 助手', decided_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS project_clients (
+  project_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY(project_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS project_files (
   project_id TEXT NOT NULL, path TEXT NOT NULL, type TEXT NOT NULL,
   content TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, updated_by TEXT NOT NULL,
@@ -114,6 +177,25 @@ CREATE INDEX IF NOT EXISTS idx_project_files_project ON project_files(project_id
 	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_design_versions_project ON design_versions(project_id, created_at DESC)"); err != nil {
 		return err
+	}
+	if err := ensureColumn(s.db, "projects", "delivery_stage", "TEXT NOT NULL DEFAULT 'intake'"); err != nil {
+		return err
+	}
+	for _, index := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_requirements_project ON requirements(project_id, deleted)",
+		"CREATE INDEX IF NOT EXISTS idx_requirement_versions_req ON requirement_versions(requirement_id, version)",
+		"CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id)",
+		"CREATE INDEX IF NOT EXISTS idx_milestones_project ON milestones(project_id)",
+		"CREATE INDEX IF NOT EXISTS idx_deliveries_project ON deliveries(project_id, created_at DESC)",
+		"CREATE INDEX IF NOT EXISTS idx_acceptance_logs_delivery ON acceptance_logs(delivery_id)",
+		"CREATE INDEX IF NOT EXISTS idx_change_orders_project ON change_orders(project_id)",
+		"CREATE INDEX IF NOT EXISTS idx_test_cases_project ON test_cases(project_id)",
+		"CREATE INDEX IF NOT EXISTS idx_test_results_case ON test_results(case_id, created_at DESC)",
+		"CREATE INDEX IF NOT EXISTS idx_approvals_project ON approvals(project_id, status)",
+	} {
+		if _, err := s.db.Exec(index); err != nil {
+			return err
+		}
 	}
 	if err := ensureColumn(s.db, "notifications", "user_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
@@ -230,7 +312,7 @@ func (s *Server) ensureDefaultSettings() error {
 		"webhook_url":                 "",
 		"webhook_app_url":             envOr("IDEAOPS_PUBLIC_URL", ""),
 		"webhook_enabled":             "1",
-		"webhook_events":              "new_idea,document_update,status_change,design_update,project_graduate,project_delete",
+		"webhook_events":              "new_idea,document_update,status_change,design_update,project_graduate,project_delete,delivery_update,acceptance_update,change_order,approval_pending",
 		"ai_enabled":                  boolString(aiEnabled),
 		"ai_base_url":                 os.Getenv("AI_API_URL"),
 		"ai_api_key":                  os.Getenv("AI_API_KEY"),
@@ -242,6 +324,9 @@ func (s *Server) ensureDefaultSettings() error {
 		"ai_analysis_prompt":          defaultAnalysisPrompt,
 		"ai_document_prompt":          defaultDocumentPrompt,
 		"ai_design_document_prompt":   defaultDesignDocumentPrompt,
+		"ai_breakdown_prompt":         breakdownPrompt,
+		"ai_testgen_prompt":           testGenPrompt,
+		"ai_approval_required":        "0",
 		"ai_auto_analyze":             envOr("AI_AUTO_ANALYZE", "0"),
 		"ai_auto_document":            envOr("AI_AUTO_DOCUMENT", "0"),
 		"ai_comment_reply":            envOr("AI_COMMENT_REPLY", "1"),
@@ -286,7 +371,7 @@ func (s *Server) userByEmail(email string) (User, error) {
 	return user, err
 }
 
-const projectSelect = `SELECT p.id,p.team_id,COALESCE(t.name,''),p.title,p.summary,p.description,p.status,p.phase,p.tags,p.owner,p.owner_id,p.owner_initials,p.updated_at,p.ai_score,p.ai_label FROM projects p LEFT JOIN teams t ON t.id=p.team_id`
+const projectSelect = `SELECT p.id,p.team_id,COALESCE(t.name,''),p.title,p.summary,p.description,p.status,p.phase,p.delivery_stage,p.tags,p.owner,p.owner_id,p.owner_initials,p.updated_at,p.ai_score,p.ai_label FROM projects p LEFT JOIN teams t ON t.id=p.team_id`
 
 func (s *Server) projects() ([]Project, error) {
 	return s.projectsQuery(projectSelect + " ORDER BY p.rowid DESC")
@@ -315,7 +400,7 @@ func (s *Server) projectsQuery(query string, args ...any) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var tags string
-		if err := rows.Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &p.Phase, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
+		if err := rows.Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &p.Phase, &p.DeliveryStage, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -340,7 +425,7 @@ func (s *Server) projectsQuery(query string, args ...any) ([]Project, error) {
 func (s *Server) projectByID(id string) (Project, error) {
 	var p Project
 	var tags string
-	err := s.db.QueryRow(projectSelect+" WHERE p.id=?", id).Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &p.Phase, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
+	err := s.db.QueryRow(projectSelect+" WHERE p.id=?", id).Scan(&p.ID, &p.TeamID, &p.TeamName, &p.Title, &p.Summary, &p.Description, &p.Status, &p.Phase, &p.DeliveryStage, &tags, &p.Owner, &p.OwnerID, &p.OwnerInitials, &p.UpdatedAt, &p.AIScore, &p.AILabel)
 	if err != nil {
 		return p, err
 	}

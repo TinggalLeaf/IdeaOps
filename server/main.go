@@ -56,6 +56,7 @@ func main() {
 	router.Any("/api/teams", wrap(server.withAuth(server.teamRoute)))
 	router.Any("/api/teams/*path", wrap(server.withAuth(server.teamRoute)))
 	router.POST("/api/notifications/read", wrap(server.withAuth(server.markNotificationsRead)))
+	router.GET("/api/acceptance", wrap(server.withAuth(server.acceptanceWorkbench)))
 	router.POST("/api/uploads", wrap(server.withAuth(server.upload)))
 	router.PUT("/api/settings/webhook", wrap(server.withAdmin(server.updateWebhook)))
 	router.POST("/api/settings/webhook/test", wrap(server.withAdmin(server.testWebhook)))

@@ -76,11 +76,14 @@ func (s *Server) aiConfig() AIConfig {
 		AnalysisPrompt:       s.setting("ai_analysis_prompt"),
 		DocumentPrompt:       s.setting("ai_document_prompt"),
 		DesignDocumentPrompt: s.setting("ai_design_document_prompt"),
+		BreakdownPrompt:      s.setting("ai_breakdown_prompt"),
+		TestGenPrompt:        s.setting("ai_testgen_prompt"),
 		AutoAnalyze:          s.setting("ai_auto_analyze") == "1",
 		AutoDocument:         s.setting("ai_auto_document") == "1",
 		CommentReply:         s.setting("ai_comment_reply") == "1",
 		SearchEnabled:        s.setting("ai_search_enabled") == "1",
 		SearchAPIKey:         s.setting("anysearch_api_key"),
+		ApprovalRequired:     s.setting("ai_approval_required") == "1",
 	}
 }
 
@@ -91,8 +94,11 @@ func publicAISettings(config AIConfig) AISettings {
 		TimeoutSeconds: config.TimeoutSeconds, SystemPrompt: config.SystemPrompt,
 		AnalysisPrompt: config.AnalysisPrompt, DocumentPrompt: config.DocumentPrompt,
 		DesignDocumentPrompt: config.DesignDocumentPrompt,
+		BreakdownPrompt:      config.BreakdownPrompt,
+		TestGenPrompt:        config.TestGenPrompt,
 		AutoAnalyze:          config.AutoAnalyze, AutoDocument: config.AutoDocument, CommentReply: config.CommentReply,
 		SearchEnabled: config.SearchEnabled, SearchAPIKeyConfigured: config.SearchAPIKey != "",
+		ApprovalRequired: config.ApprovalRequired,
 	}
 }
 

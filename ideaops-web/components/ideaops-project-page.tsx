@@ -4,7 +4,12 @@ import type { AppState, Project, ProjectStatus } from "./ideaops-types";
 
 import * as React from "react";
 
-import { PHASE_META, STATUS_META, STATUS_ORDER } from "./ideaops-data";
+import {
+  PHASE_META,
+  PIPELINE_STAGES,
+  STATUS_META,
+  STATUS_ORDER,
+} from "./ideaops-data";
 import { ConfirmProjectDelete, Modal } from "./ideaops-project-detail";
 import { ThemeToggle } from "./ideaops-shell";
 import {
@@ -19,6 +24,7 @@ import { MarkdownComposer } from "./markdown-composer";
 import { MarkdownView } from "./markdown-view";
 import { RepositoryBrowser } from "./repository-browser";
 import { CommentHistoryModal } from "./comment-history";
+import { ClientPicker, DeliveryPanel } from "./ideaops-delivery";
 
 import { APIError, api } from "@/lib/api";
 import { projectCode } from "@/lib/format";
@@ -531,6 +537,14 @@ export function ProjectPage() {
               onChange={refresh}
             />
 
+            <DeliveryPanel
+              aiEnabled={workspace.aiEnabled}
+              canEdit={canEdit}
+              project={project}
+              waitForJob={waitForJob}
+              onProjectUpdate={setProject}
+            />
+
             <section className="issue-discussion">
               <div className="issue-section-head">
                 <div>
@@ -824,6 +838,23 @@ export function ProjectPage() {
                   </span>
                 ))}
               </div>
+            </section>
+            <section className="issue-side-section">
+              <h2>主流程阶段</h2>
+              <div className="issue-score">
+                <span className="phase-badge phase-development">
+                  {PIPELINE_STAGES.find(
+                    (item) => item.id === project.deliveryStage,
+                  )?.label ?? project.deliveryStage}
+                </span>
+              </div>
+            </section>
+            <section className="issue-side-section">
+              <ClientPicker
+                canEdit={canDelete}
+                project={project}
+                onChange={() => undefined}
+              />
             </section>
             <section className="issue-side-section">
               <h2>工程仓库</h2>

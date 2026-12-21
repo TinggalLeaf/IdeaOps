@@ -1599,3 +1599,278 @@ func TestDesignPhaseDocumentFlowAndGraduate(t *testing.T) {
 		t.Fatalf("design versions left after delete = %d", leftoverDesign)
 	}
 }
+
+func TestDeliveryPipelineFlow(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	projectID := createTestProject(t, s, admin, "外包交付项目")
+	token := s.token(admin.ID, admin.Role)
+
+	call := func(method, path string, body any, want int) []byte {
+		t.Helper()
+		var reader *bytes.Reader
+		if body != nil {
+			encoded, _ := json.Marshal(body)
+			reader = bytes.NewReader(encoded)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		if res.Code != want {
+			t.Fatalf("%s %s status = %d, want %d: %s", method, path, res.Code, want, res.Body.String())
+		}
+		return res.Body.Bytes()
+	}
+
+	// 需求：录入 → 修改生成新版本 → 确认
+	call(http.MethodPost, "/api/projects/"+projectID+"/delivery/requirements",
+		map[string]any{"title": "登录功能", "body": "支持账密登录", "acceptanceCriteria": "正确账密可登录", "priority": "p0"}, http.StatusCreated)
+	created := call(http.MethodGet, "/api/projects/"+projectID+"/delivery/requirements", nil, http.StatusOK)
+	var requirements []Requirement
+	_ = json.Unmarshal(created, &requirements)
+	if len(requirements) != 1 || requirements[0].Priority != "P0" || requirements[0].Status != "draft" {
+		t.Fatalf("requirements = %+v", requirements)
+	}
+	reqID := requirements[0].ID
+	call(http.MethodPatch, "/api/projects/"+projectID+"/delivery/requirements/"+reqID,
+		map[string]any{"title": "登录功能", "body": "支持账密+验证码登录", "acceptanceCriteria": "正确账密可登录", "priority": "P0", "changeSummary": "增加验证码"}, http.StatusOK)
+	versionsRaw := call(http.MethodGet, "/api/projects/"+projectID+"/delivery/requirements/"+reqID+"/versions", nil, http.StatusOK)
+	var versions []RequirementVersion
+	_ = json.Unmarshal(versionsRaw, &versions)
+	if len(versions) != 2 || versions[0].Version != 2 || versions[0].ChangeSummary == "" {
+		t.Fatalf("versions = %+v", versions)
+	}
+	confirmedRaw := call(http.MethodPost, "/api/projects/"+projectID+"/delivery/requirements/"+reqID+"/confirm", nil, http.StatusOK)
+	var confirmed Requirement
+	_ = json.Unmarshal(confirmedRaw, &confirmed)
+	if confirmed.Status != "confirmed" || confirmed.ConfirmedBy != admin.Name {
+		t.Fatalf("confirmed = %+v", confirmed)
+	}
+
+	// 测试：失败 → 禁止交付 → 修复 → 允许交付
+	call(http.MethodPost, "/api/projects/"+projectID+"/delivery/test-cases",
+		map[string]any{"requirementId": reqID, "title": "正确账密登录", "steps": "输入账密", "expected": "进入首页"}, http.StatusCreated)
+	var cases []TestCase
+	_ = json.Unmarshal(call(http.MethodGet, "/api/projects/"+projectID+"/delivery/test-cases", nil, http.StatusOK), &cases)
+	caseID := cases[0].ID
+	call(http.MethodPost, "/api/projects/"+projectID+"/delivery/test-cases/"+caseID+"/results",
+		map[string]any{"outcome": "fail", "note": "验证码未发送", "log": "sms timeout"}, http.StatusCreated)
+
+	blockedBody := &bytes.Buffer{}
+	encoded, _ := json.Marshal(map[string]any{"title": "首版交付", "description": "含登录功能"})
+	req := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/deliveries", bytes.NewReader(encoded))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(res, req)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("blocked delivery status = %d: %s", res.Code, res.Body.String())
+	}
+	_ = blockedBody
+
+	call(http.MethodPost, "/api/projects/"+projectID+"/delivery/test-cases/"+caseID+"/fix", nil, http.StatusOK)
+	var delivery Delivery
+	_ = json.Unmarshal(call(http.MethodPost, "/api/projects/"+projectID+"/delivery/deliveries",
+		map[string]any{"title": "首版交付", "description": "含登录功能"}, http.StatusCreated), &delivery)
+	if delivery.Version != "v1.0" || delivery.Status != "delivered" || len(delivery.Snapshot) == 0 {
+		t.Fatalf("delivery = %+v", delivery)
+	}
+	if len(delivery.Snapshot) == 0 || delivery.Snapshot[0].Path == "" {
+		t.Fatalf("delivery snapshot empty: %+v", delivery.Snapshot)
+	}
+
+	// 客户验收：添加客户 → 工作台可见 → 驳回必须填意见 → 通过后进入验收阶段
+	clientUser := addTestUser(t, s, "u-client", "客户甲", "client@example.com", "guest")
+	call(http.MethodPost, "/api/projects/"+projectID+"/delivery/clients", map[string]any{"email": "client@example.com"}, http.StatusOK)
+	clientToken := s.token(clientUser.ID, clientUser.Role)
+	clientReq := httptest.NewRequest(http.MethodGet, "/api/acceptance", nil)
+	clientReq.Header.Set("Authorization", "Bearer "+clientToken)
+	clientRes := httptest.NewRecorder()
+	s.withAuth(s.acceptanceWorkbench)(clientRes, clientReq)
+	var acceptance []struct {
+		Delivery
+		ProjectTitle string `json:"projectTitle"`
+	}
+	_ = json.Unmarshal(clientRes.Body.Bytes(), &acceptance)
+	if len(acceptance) != 1 || acceptance[0].ProjectTitle != "外包交付项目" {
+		t.Fatalf("acceptance = %+v", acceptance)
+	}
+
+	deliveryID := delivery.ID
+	rejectNoNote := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/deliveries/"+deliveryID+"/reject", bytes.NewReader([]byte(`{}`)))
+	rejectNoNote.Header.Set("Authorization", "Bearer "+clientToken)
+	rejectNoNote.Header.Set("Content-Type", "application/json")
+	rejectRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(rejectRes, rejectNoNote)
+	if rejectRes.Code != http.StatusBadRequest {
+		t.Fatalf("reject without note status = %d", rejectRes.Code)
+	}
+	rejectReq := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/deliveries/"+deliveryID+"/reject", bytes.NewReader([]byte(`{"note":"验证码流程缺失"}`)))
+	rejectReq.Header.Set("Authorization", "Bearer "+clientToken)
+	rejectReq.Header.Set("Content-Type", "application/json")
+	rejectDone := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(rejectDone, rejectReq)
+	if rejectDone.Code != http.StatusOK {
+		t.Fatalf("reject status = %d: %s", rejectDone.Code, rejectDone.Body.String())
+	}
+	var rejected Delivery
+	_ = json.Unmarshal(rejectDone.Body.Bytes(), &rejected)
+	if rejected.Status != "rejected" {
+		t.Fatalf("rejected = %+v", rejected)
+	}
+	project, _ := s.projectByID(projectID)
+	if project.DeliveryStage != "change" {
+		t.Fatalf("stage after reject = %s", project.DeliveryStage)
+	}
+
+	// 需求变更单：客户发起，开发方确认后生效
+	coRaw := call(http.MethodPost, "/api/projects/"+projectID+"/delivery/change-orders",
+		map[string]any{"requirementId": reqID, "title": "增加微信登录", "reason": "客户要求", "workload": "3人日", "costImpact": "+5000", "scheduleImpact": "+2天"}, http.StatusCreated)
+	var orders []ChangeOrder
+	_ = json.Unmarshal(coRaw, &orders)
+	if len(orders) != 1 || orders[0].Status != "pending" {
+		t.Fatalf("orders = %+v", orders)
+	}
+	decideRaw := call(http.MethodPost, "/api/projects/"+projectID+"/delivery/change-orders/"+orders[0].ID, map[string]any{"approve": true}, http.StatusOK)
+	var decided []ChangeOrder
+	_ = json.Unmarshal(decideRaw, &decided)
+	if decided[0].Status != "approved" || decided[0].DecidedBy != admin.Name {
+		t.Fatalf("decided = %+v", decided[0])
+	}
+
+	// 再次交付：有驳回/变更历史 → 阶段记为 redelivery
+	var redelivery Delivery
+	_ = json.Unmarshal(call(http.MethodPost, "/api/projects/"+projectID+"/delivery/deliveries",
+		map[string]any{"title": "二版交付", "description": "补验证码"}, http.StatusCreated), &redelivery)
+	if redelivery.Version != "v1.1" {
+		t.Fatalf("redelivery version = %s", redelivery.Version)
+	}
+	project, _ = s.projectByID(projectID)
+	if project.DeliveryStage != "redelivery" {
+		t.Fatalf("stage after redelivery = %s", project.DeliveryStage)
+	}
+
+	// 客户通过 → acceptance；归档 → archived
+	acceptReq := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/deliveries/"+redelivery.ID+"/accept", bytes.NewReader([]byte(`{"note":"验收通过"}`)))
+	acceptReq.Header.Set("Authorization", "Bearer "+clientToken)
+	acceptReq.Header.Set("Content-Type", "application/json")
+	acceptRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(acceptRes, acceptReq)
+	if acceptRes.Code != http.StatusOK {
+		t.Fatalf("accept status = %d: %s", acceptRes.Code, acceptRes.Body.String())
+	}
+	project, _ = s.projectByID(projectID)
+	if project.DeliveryStage != "acceptance" {
+		t.Fatalf("stage after accept = %s", project.DeliveryStage)
+	}
+	call(http.MethodPost, "/api/projects/"+projectID+"/delivery/pipeline", map[string]any{"stage": "archived"}, http.StatusOK)
+	project, _ = s.projectByID(projectID)
+	if project.DeliveryStage != "archived" {
+		t.Fatalf("stage after archive = %s", project.DeliveryStage)
+	}
+}
+
+func TestAIBreakdownDraftRequiresApproval(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		content := `{"requirements":[{"title":"登录功能","body":"账密登录","acceptanceCriteria":"正确账密可登录","priority":"P0"}],"tasks":[{"requirementTitle":"登录功能","title":"实现登录接口"}]}`
+		if len(payload.Messages) > 1 && strings.Contains(payload.Messages[1].Content, "测试用例") {
+			content = `{"cases":[{"requirementTitle":"登录功能","title":"正常登录","steps":"输入账密","expected":"进入首页"}]}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": content}}}})
+	}))
+	defer receiver.Close()
+	configureTestAI(t, s, receiver.URL+"/v1")
+	if err := s.putSetting("ai_approval_required", "1"); err != nil {
+		t.Fatal(err)
+	}
+	projectID := createTestProject(t, s, admin, "审批拆解项目")
+
+	s.runBreakdownJob("job-test-1", projectID, admin)
+	approvals, _ := s.projectApprovals(projectID)
+	if len(approvals) != 1 || approvals[0].Kind != "requirement_breakdown" || approvals[0].Status != "pending" {
+		t.Fatalf("approvals = %+v", approvals)
+	}
+	requirements, _ := s.projectRequirements(projectID)
+	if len(requirements) != 0 {
+		t.Fatalf("requirements should stay empty before approval: %+v", requirements)
+	}
+
+	token := s.token(admin.ID, admin.Role)
+	decide := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/approvals/"+approvals[0].ID, bytes.NewReader([]byte(`{"approve":true}`)))
+	decide.Header.Set("Authorization", "Bearer "+token)
+	decide.Header.Set("Content-Type", "application/json")
+	decideRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(decideRes, decide)
+	if decideRes.Code != http.StatusOK {
+		t.Fatalf("approve status = %d: %s", decideRes.Code, decideRes.Body.String())
+	}
+	requirements, _ = s.projectRequirements(projectID)
+	tasks, _ := s.projectTasks(projectID)
+	if len(requirements) != 1 || requirements[0].Source != "ai" || len(tasks) != 1 {
+		t.Fatalf("requirements = %+v tasks = %+v", requirements, tasks)
+	}
+
+	s.runTestGenJob("job-test-2", projectID, admin)
+	approvals, _ = s.projectApprovals(projectID)
+	if len(approvals) != 2 || approvals[0].Kind != "test_generation" {
+		t.Fatalf("testgen approvals = %+v", approvals)
+	}
+	reject := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/approvals/"+approvals[0].ID, bytes.NewReader([]byte(`{"approve":false,"note":"用例不够"}`)))
+	reject.Header.Set("Authorization", "Bearer "+token)
+	reject.Header.Set("Content-Type", "application/json")
+	rejectRes := httptest.NewRecorder()
+	s.withAuth(s.projectRoute)(rejectRes, reject)
+	if rejectRes.Code != http.StatusOK {
+		t.Fatalf("reject status = %d", rejectRes.Code)
+	}
+	cases, _ := s.projectTestCases(projectID)
+	if len(cases) != 0 {
+		t.Fatalf("test cases should stay empty after reject: %+v", cases)
+	}
+}
+
+func TestRequirementPriorityLevels(t *testing.T) {
+	s := testServer(t)
+	admin := testUser(t, s, "admin@example.com")
+	projectID := createTestProject(t, s, admin, "优先级项目")
+	token := s.token(admin.ID, admin.Role)
+	create := func(input map[string]any) Requirement {
+		t.Helper()
+		encoded, _ := json.Marshal(input)
+		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+projectID+"/delivery/requirements", bytes.NewReader(encoded))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		s.withAuth(s.projectRoute)(res, req)
+		if res.Code != http.StatusCreated {
+			t.Fatalf("create status = %d: %s", res.Code, res.Body.String())
+		}
+		var created Requirement
+		_ = json.Unmarshal(res.Body.Bytes(), &created)
+		return created
+	}
+	if got := create(map[string]any{"title": "低级需求", "priority": "p3"}); got.Priority != "P3" {
+		t.Fatalf("p3 normalized = %q", got.Priority)
+	}
+	if got := create(map[string]any{"title": "最低需求", "priority": "P4"}); got.Priority != "P4" {
+		t.Fatalf("p4 normalized = %q", got.Priority)
+	}
+	if got := create(map[string]any{"title": "默认需求"}); got.Priority != "P2" {
+		t.Fatalf("default priority = %q", got.Priority)
+	}
+	if got := create(map[string]any{"title": "非法需求", "priority": "P9"}); got.Priority != "P2" {
+		t.Fatalf("invalid priority fallback = %q", got.Priority)
+	}
+}

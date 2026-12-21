@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"sync"
 	"time"
 )
@@ -26,11 +27,14 @@ type AIConfig struct {
 	AnalysisPrompt       string
 	DocumentPrompt       string
 	DesignDocumentPrompt string
+	BreakdownPrompt      string
+	TestGenPrompt        string
 	AutoAnalyze          bool
 	AutoDocument         bool
 	CommentReply         bool
 	SearchEnabled        bool
 	SearchAPIKey         string
+	ApprovalRequired     bool
 }
 
 type AISettings struct {
@@ -45,11 +49,14 @@ type AISettings struct {
 	AnalysisPrompt         string  `json:"analysisPrompt"`
 	DocumentPrompt         string  `json:"documentPrompt"`
 	DesignDocumentPrompt   string  `json:"designDocumentPrompt"`
+	BreakdownPrompt        string  `json:"breakdownPrompt"`
+	TestGenPrompt          string  `json:"testGenPrompt"`
 	AutoAnalyze            bool    `json:"autoAnalyze"`
 	AutoDocument           bool    `json:"autoDocument"`
 	CommentReply           bool    `json:"commentReply"`
 	SearchEnabled          bool    `json:"searchEnabled"`
 	SearchAPIKeyConfigured bool    `json:"searchApiKeyConfigured"`
+	ApprovalRequired       bool    `json:"approvalRequired"`
 }
 
 type WorkspaceSettings struct {
@@ -163,6 +170,7 @@ type Project struct {
 	Description             string            `json:"description"`
 	Status                  string            `json:"status"`
 	Phase                   string            `json:"phase"`
+	DeliveryStage           string            `json:"deliveryStage"`
 	Tags                    []string          `json:"tags"`
 	Owner                   string            `json:"owner"`
 	OwnerID                 string            `json:"ownerId"`
@@ -175,6 +183,144 @@ type Project struct {
 	DocumentVersions        []DocumentVersion `json:"documentVersions"`
 	DesignVersions          []DocumentVersion `json:"designVersions"`
 	DocumentIntervalMinutes *int              `json:"documentIntervalMinutes,omitempty"`
+}
+
+type Requirement struct {
+	ID                 string `json:"id"`
+	ProjectID          string `json:"projectId"`
+	Title              string `json:"title"`
+	Body               string `json:"body"`
+	AcceptanceCriteria string `json:"acceptanceCriteria"`
+	Priority           string `json:"priority"`
+	Status             string `json:"status"`
+	Source             string `json:"source"`
+	Version            int    `json:"version"`
+	ConfirmedBy        string `json:"confirmedBy"`
+	ConfirmedAt        string `json:"confirmedAt"`
+	CreatedBy          string `json:"createdBy"`
+	CreatedAt          string `json:"createdAt"`
+	UpdatedAt          string `json:"updatedAt"`
+}
+
+type RequirementVersion struct {
+	ID                 string `json:"id"`
+	RequirementID      string `json:"requirementId"`
+	ProjectID          string `json:"projectId"`
+	Version            int    `json:"version"`
+	Title              string `json:"title"`
+	Body               string `json:"body"`
+	AcceptanceCriteria string `json:"acceptanceCriteria"`
+	ChangeSummary      string `json:"changeSummary"`
+	ChangedBy          string `json:"changedBy"`
+	CreatedAt          string `json:"createdAt"`
+}
+
+type ProjectTask struct {
+	ID            string `json:"id"`
+	ProjectID     string `json:"projectId"`
+	RequirementID string `json:"requirementId"`
+	Title         string `json:"title"`
+	Status        string `json:"status"`
+	Assignee      string `json:"assignee"`
+	CreatedBy     string `json:"createdBy"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+type Milestone struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"projectId"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	DueDate     string `json:"dueDate"`
+	Done        bool   `json:"done"`
+	Overdue     bool   `json:"overdue"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+type DeliveryFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type Delivery struct {
+	ID          string         `json:"id"`
+	ProjectID   string         `json:"projectId"`
+	MilestoneID string         `json:"milestoneId"`
+	Version     string         `json:"version"`
+	Title       string         `json:"title"`
+	Description string         `json:"description"`
+	Snapshot    []DeliveryFile `json:"snapshot"`
+	Status      string         `json:"status"`
+	DeliveredBy string         `json:"deliveredBy"`
+	DeliveredAt string         `json:"deliveredAt"`
+	Feedback    string         `json:"feedback"`
+	CreatedAt   string         `json:"createdAt"`
+}
+
+type AcceptanceLog struct {
+	ID         string `json:"id"`
+	DeliveryID string `json:"deliveryId"`
+	ProjectID  string `json:"projectId"`
+	Action     string `json:"action"`
+	Actor      string `json:"actor"`
+	Note       string `json:"note"`
+	CreatedAt  string `json:"createdAt"`
+}
+
+type ChangeOrder struct {
+	ID             string `json:"id"`
+	ProjectID      string `json:"projectId"`
+	RequirementID  string `json:"requirementId"`
+	Title          string `json:"title"`
+	Reason         string `json:"reason"`
+	Workload       string `json:"workload"`
+	CostImpact     string `json:"costImpact"`
+	ScheduleImpact string `json:"scheduleImpact"`
+	Status         string `json:"status"`
+	ProposedBy     string `json:"proposedBy"`
+	DecidedBy      string `json:"decidedBy"`
+	DecidedAt      string `json:"decidedAt"`
+	CreatedAt      string `json:"createdAt"`
+}
+
+type TestCase struct {
+	ID            string `json:"id"`
+	ProjectID     string `json:"projectId"`
+	RequirementID string `json:"requirementId"`
+	Title         string `json:"title"`
+	Steps         string `json:"steps"`
+	Expected      string `json:"expected"`
+	Source        string `json:"source"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+type TestResult struct {
+	ID            string `json:"id"`
+	CaseID        string `json:"caseId"`
+	ProjectID     string `json:"projectId"`
+	RunNo         int    `json:"runNo"`
+	Outcome       string `json:"outcome"`
+	Note          string `json:"note"`
+	Log           string `json:"log"`
+	ScreenshotURL string `json:"screenshotUrl"`
+	FixedBy       string `json:"fixedBy"`
+	FixedAt       string `json:"fixedAt"`
+	CreatedBy     string `json:"createdBy"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+type Approval struct {
+	ID          string          `json:"id"`
+	ProjectID   string          `json:"projectId"`
+	Kind        string          `json:"kind"`
+	Payload     json.RawMessage `json:"payload"`
+	Status      string          `json:"status"`
+	Note        string          `json:"note"`
+	RequestedBy string          `json:"requestedBy"`
+	DecidedBy   string          `json:"decidedBy"`
+	CreatedAt   string          `json:"createdAt"`
+	DecidedAt   string          `json:"decidedAt"`
 }
 
 type Notification struct {

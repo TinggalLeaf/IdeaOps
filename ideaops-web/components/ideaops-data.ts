@@ -1,4 +1,8 @@
-import type { ProjectPhase, ProjectStatus } from "./ideaops-types";
+import type {
+  DeliveryStage,
+  ProjectPhase,
+  ProjectStatus,
+} from "./ideaops-types";
 
 /**
  * 项目阶段是按顺序推进的流水线，所以阶段色使用同一色相的明度色阶
@@ -68,3 +72,18 @@ export const PHASE_META: Record<
     hint: "已进入正式开发，维护项目工程文档",
   },
 };
+
+// 外包交付主流程：需求录入 → AI 拆解 → 人工确认 → 开发执行 → 测试验证 →
+// 生成交付包 → 客户验收 → 需求变更 → 再次交付 → 项目归档
+export const PIPELINE_STAGES: { id: DeliveryStage; label: string }[] = [
+  { id: "intake", label: "需求录入" },
+  { id: "breakdown", label: "AI 拆解" },
+  { id: "confirmation", label: "人工确认" },
+  { id: "development", label: "开发执行" },
+  { id: "testing", label: "测试验证" },
+  { id: "delivery", label: "生成交付包" },
+  { id: "acceptance", label: "客户验收" },
+  { id: "change", label: "需求变更" },
+  { id: "redelivery", label: "再次交付" },
+  { id: "archived", label: "项目归档" },
+];

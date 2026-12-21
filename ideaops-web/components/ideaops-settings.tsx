@@ -211,6 +211,26 @@ export function Integrations({
       description: "项目被删除、数据清除时推送",
     },
     {
+      id: "delivery_update",
+      label: "交付与需求动态",
+      description: "需求录入、交付包生成时推送",
+    },
+    {
+      id: "acceptance_update",
+      label: "客户验收结果",
+      description: "交付被客户通过或驳回时推送",
+    },
+    {
+      id: "change_order",
+      label: "需求变更单",
+      description: "发起或确认需求变更单时推送",
+    },
+    {
+      id: "approval_pending",
+      label: "AI 草稿待审批",
+      description: "AI 结果等待人工审批时推送",
+    },
+    {
       id: "repo_update",
       label: "项目文件变更",
       description: "成员或 Agent 新建、修改、删除文件与文件夹时推送",
@@ -652,6 +672,55 @@ export function Integrations({
                     用于设计阶段：可行性分析、需求与功能设计（新增 / 修改 /
                     移除）。占位符与文档 Prompt 相同。
                   </small>
+                </div>
+                <div className="field">
+                  <label htmlFor="breakdown-prompt">AI 需求拆解 Prompt</label>
+                  <textarea
+                    id="breakdown-prompt"
+                    rows={7}
+                    value={ai.breakdownPrompt}
+                    onChange={(event) =>
+                      updateAI("breakdownPrompt", event.target.value)
+                    }
+                  />
+                  <small>
+                    支持 {"{{title}}"}、{"{{description}}"}、
+                    {"{{requirements}}"}，输出需求条目与关联任务 JSON。
+                  </small>
+                </div>
+                <div className="field">
+                  <label htmlFor="testgen-prompt">AI 测试用例 Prompt</label>
+                  <textarea
+                    id="testgen-prompt"
+                    rows={7}
+                    value={ai.testGenPrompt}
+                    onChange={(event) =>
+                      updateAI("testGenPrompt", event.target.value)
+                    }
+                  />
+                  <small>
+                    支持 {"{{title}}"}、{"{{requirements}}"}，输出测试用例
+                    JSON。
+                  </small>
+                </div>
+                <div className="field">
+                  <label className="toggle-row" htmlFor="approval-required">
+                    <input
+                      checked={ai.approvalRequired}
+                      id="approval-required"
+                      type="checkbox"
+                      onChange={(event) =>
+                        updateAI("approvalRequired", event.target.checked)
+                      }
+                    />
+                    <span>
+                      <strong>AI 结果需要人工审批</strong>
+                      <small>
+                        开启后，AI 拆解需求与生成测试用例的结果默认是草稿，
+                        需人工批准后才会生效。
+                      </small>
+                    </span>
+                  </label>
                 </div>
                 <div className="form-actions">
                   <button

@@ -20,12 +20,15 @@ type aiSettingsInput struct {
 	AnalysisPrompt       string  `json:"analysisPrompt"`
 	DocumentPrompt       string  `json:"documentPrompt"`
 	DesignDocumentPrompt string  `json:"designDocumentPrompt"`
+	BreakdownPrompt      string  `json:"breakdownPrompt"`
+	TestGenPrompt        string  `json:"testGenPrompt"`
 	AutoAnalyze          bool    `json:"autoAnalyze"`
 	AutoDocument         bool    `json:"autoDocument"`
 	CommentReply         bool    `json:"commentReply"`
 	SearchEnabled        bool    `json:"searchEnabled"`
 	SearchAPIKey         string  `json:"searchApiKey"`
 	ClearSearchAPIKey    bool    `json:"clearSearchApiKey"`
+	ApprovalRequired     bool    `json:"approvalRequired"`
 }
 
 func (s *Server) workspaceSettings() WorkspaceSettings {
@@ -123,8 +126,10 @@ func (s *Server) updateAISettings(w http.ResponseWriter, r *http.Request) {
 		"ai_max_tokens": strconv.Itoa(input.MaxTokens), "ai_timeout_seconds": strconv.Itoa(input.TimeoutSeconds),
 		"ai_system_prompt": input.SystemPrompt, "ai_analysis_prompt": input.AnalysisPrompt,
 		"ai_document_prompt": input.DocumentPrompt, "ai_design_document_prompt": input.DesignDocumentPrompt,
-		"ai_auto_analyze":  boolString(input.AutoAnalyze),
-		"ai_auto_document": boolString(input.AutoDocument), "ai_comment_reply": boolString(input.CommentReply),
+		"ai_breakdown_prompt": input.BreakdownPrompt, "ai_testgen_prompt": input.TestGenPrompt,
+		"ai_approval_required": boolString(input.ApprovalRequired),
+		"ai_auto_analyze":      boolString(input.AutoAnalyze),
+		"ai_auto_document":     boolString(input.AutoDocument), "ai_comment_reply": boolString(input.CommentReply),
 		"ai_search_enabled": boolString(input.SearchEnabled), "anysearch_api_key": searchAPIKey,
 	}
 	if err := s.putSettings(values); err != nil {
@@ -145,6 +150,9 @@ func (s *Server) configForAIInput(input aiSettingsInput) AIConfig {
 	config.TimeoutSeconds = input.TimeoutSeconds
 	config.SystemPrompt = input.SystemPrompt
 	config.DesignDocumentPrompt = input.DesignDocumentPrompt
+	config.BreakdownPrompt = input.BreakdownPrompt
+	config.TestGenPrompt = input.TestGenPrompt
+	config.ApprovalRequired = input.ApprovalRequired
 	if input.ClearAPIKey {
 		config.APIKey = ""
 	} else if strings.TrimSpace(input.APIKey) != "" {
