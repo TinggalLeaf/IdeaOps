@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>企业微信组合卡片</title>
+<style>
+  :root{--paper:#f5f5f5;--paper2:#ececec;--ink:#2d3142;--muted:#4f5d75;--soft:#5a6580;--rule:rgba(45,49,66,.16);--accent:#bf4520;--link:#2e5aa8}
+  *{box-sizing:border-box}body{margin:0;background:var(--paper);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink)}
+  svg{display:block;width:100%;height:auto;min-width:1200px}.wrap{overflow-x:auto}.card{fill:#fff;stroke:var(--rule);stroke-width:1.2}.accent{fill:var(--accent)}
+  .name{font-size:18px;font-weight:650}.sub{font-size:12px;fill:var(--soft)}.title{font-size:28px;font-weight:650}.label{font-size:12px;fill:var(--soft)}.value{font-size:14px;font-weight:600}.button{fill:var(--link)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" role="img" aria-labelledby="wecom-title wecom-desc">
+  <title id="wecom-title">企业微信 Template Card 与 Markdown V2 组合</title>
+  <desc id="wecom-desc">模板卡片展示摘要评分和链接，Markdown V2 展示表格列表代码块与完整 AI 回复。</desc>
+  <text class="title" x="48" y="54">企业微信 · 摘要卡片与富文本正文</text>
+  <text class="sub" x="48" y="78" style="text-anchor:start">同一事件按需发送两类消息，兼顾扫读效率与完整工程内容</text>
+
+  <rect class="card" x="48" y="112" width="430" height="500" rx="8"/>
+  <text class="label" x="76" y="146">TEMPLATE_CARD</text>
+  <text class="name" x="76" y="184">AI 智能分析完成</text>
+  <text class="sub" x="76" y="210">示例项目 · 值得推进</text>
+  <rect class="accent" x="76" y="238" width="150" height="82" rx="6"/>
+  <text class="name" x="94" y="286" fill="#fff">88 / 100</text>
+  <text class="label" x="250" y="264">所属团队</text>
+  <text class="value" x="250" y="288">示例工程团队</text>
+  <text class="label" x="76" y="354">项目编号</text>
+  <text class="value" x="76" y="378">IDEA-DEMO</text>
+  <text class="label" x="76" y="420">分析结论</text>
+  <text class="value" x="76" y="444">核心流程可验证</text>
+  <rect class="button" x="76" y="492" width="170" height="46" rx="5"/>
+  <text class="value" x="94" y="521" fill="#fff">查看项目详情 →</text>
+  <text class="sub" x="76" y="574">摘要 / 评分 / 属性 / 跳转</text>
+
+  <rect class="card" x="510" y="112" width="642" height="500" rx="8"/>
+  <text class="label" x="538" y="146">MARKDOWN_V2</text>
+  <text class="name" x="538" y="184">完整 AI 回复</text>
+  <text class="sub" x="538" y="210">保留工程讨论中的结构化内容</text>
+  <text class="value" x="538" y="252">### 工程判断</text>
+  <text class="sub" x="538" y="278">建议先验证核心流程与主要风险。</text>
+  <text class="value" x="538" y="320">| 模块 | 结论 | 下一步 |</text>
+  <text class="sub" x="538" y="344">| --- | --- | --- |</text>
+  <text class="sub" x="538" y="368">| API | 可用 | 补充错误码 |</text>
+  <text class="sub" x="538" y="392">| 文档 | 已沉淀 | 验证发布流程 |</text>
+  <text class="value" x="538" y="436">- 支持表格与多级列表</text>
+  <text class="value" x="538" y="462">- 支持引用与分割线</text>
+  <text class="value" x="538" y="488">- 支持代码块与来源链接</text>
+  <text class="sub" x="538" y="542">[查看官方文档](https://example.com)</text>
+  <text class="sub" x="538" y="574">表格 / 列表 / 引用 / 代码块 / 链接</text>
+</svg>
+</div>
+</body>
+</html>

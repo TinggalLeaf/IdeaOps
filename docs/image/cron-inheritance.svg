@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 600" role="img" aria-labelledby="cron-title cron-desc" id="cron-inheritance-root">
+  <title id="cron-title">自动文档 Cron 三级继承</title>
+  <desc id="cron-desc">项目覆盖团队设置，团队覆盖系统设置，每个项目独立计算下一次执行时间。</desc>
+  <defs>
+      <style>#cron-inheritance-root { --paper:#f5f5f5;--ink:#2d3142;--muted:#4f5d75;--soft:#5a6580;--rule:rgba(45,49,66,.16);--accent:#bf4520 }
+      #cron-inheritance-root { font-family: system-ui,-apple-system,"Segoe UI",sans-serif; color: var(--ink); }
+      #cron-inheritance-root .wrap { overflow-x:auto }
+      #cron-inheritance-root .node { fill:#fff;stroke:var(--rule);stroke-width:1.2 }
+      #cron-inheritance-root .node-accent { fill:rgba(191,69,32,.07);stroke:var(--accent) }
+      #cron-inheritance-root .name { font-size:18px;font-weight:650;text-anchor:middle }
+      #cron-inheritance-root .sub { font-size:12px;fill:var(--soft);text-anchor:middle }
+      #cron-inheritance-root .title { font-size:28px;font-weight:650 }
+      #cron-inheritance-root .arrow { fill:none;stroke:var(--muted);stroke-width:1.5 }
+      #cron-inheritance-root .dash { stroke-dasharray:5 4 }</style>
+    <marker id="cron-inheritance-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#4f5d75"/></marker>
+  </defs>
+  <text class="title" x="48" y="54">自动文档 Cron · 就近覆盖，逐级回退</text>
+  <text class="sub" x="48" y="78" style="text-anchor:start">留空即继承 · 每个项目独立调度 · 仅 AI 服务与定时增量文档同时启用时执行</text>
+
+  <path class="arrow" d="M550 190V230" marker-end="url(#cron-inheritance-arrow)"/>
+  <path class="arrow" d="M550 330V370" marker-end="url(#cron-inheritance-arrow)"/>
+  <path class="arrow dash" d="M850 420H930V500H660" marker-end="url(#cron-inheritance-arrow)"/>
+
+  <rect class="node" x="350" y="100" width="400" height="90" rx="6"/>
+  <text class="name" x="550" y="140">系统统一设置</text>
+  <text class="sub" x="550" y="166">默认 1440 分钟 · 所有团队的回退值</text>
+
+  <rect class="node" x="350" y="230" width="400" height="100" rx="6"/>
+  <text class="name" x="550" y="270">团队 Cron 设置</text>
+  <text class="sub" x="550" y="296">覆盖系统 · 团队内项目默认继承</text>
+  <text class="sub" x="550" y="316">留空回退到系统</text>
+
+  <rect class="node node-accent" x="350" y="370" width="400" height="110" rx="6"/>
+  <text class="name" x="550" y="412">项目 Cron 设置</text>
+  <text class="sub" x="550" y="438">覆盖团队 · 最高优先级</text>
+  <text class="sub" x="550" y="458">留空回退到团队，再到系统</text>
+
+  <rect class="node" x="680" y="500" width="250" height="70" rx="6"/>
+  <text class="name" x="805" y="540">项目独立调度器</text>
+</svg>
