@@ -376,7 +376,7 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, id string
 	}
 	defer tx.Rollback()
 	for _, query := range []string{
-		"DELETE FROM comment_history WHERE project_id=?", "DELETE FROM comments WHERE project_id=?", "DELETE FROM document_versions WHERE project_id=?", "DELETE FROM project_files WHERE project_id=?",
+		"DELETE FROM comment_history WHERE project_id=?", "DELETE FROM comments WHERE project_id=?", "DELETE FROM document_versions WHERE project_id=?", "DELETE FROM design_versions WHERE project_id=?", "DELETE FROM project_files WHERE project_id=?",
 		"DELETE FROM project_members WHERE project_id=?", "DELETE FROM ai_jobs WHERE project_id=?",
 		"DELETE FROM projects WHERE id=?",
 	} {

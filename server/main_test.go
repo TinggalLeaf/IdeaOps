@@ -1593,4 +1593,9 @@ func TestDesignPhaseDocumentFlowAndGraduate(t *testing.T) {
 	if webhookRequests.Load() < 2 {
 		t.Fatalf("webhook requests = %d", webhookRequests.Load())
 	}
+	var leftoverDesign int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM design_versions WHERE project_id=?", created.ID).Scan(&leftoverDesign)
+	if leftoverDesign != 0 {
+		t.Fatalf("design versions left after delete = %d", leftoverDesign)
+	}
 }
