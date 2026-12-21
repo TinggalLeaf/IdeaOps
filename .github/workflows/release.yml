@@ -1,0 +1,95 @@
+name: Build Release Assets
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Asset version used for a manual build
+        required: true
+        default: dev
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - name: Install pnpm
+        run: npm install -g pnpm
+      - name: Build embedded frontend
+        run: |
+          cd ideaops-web
+          pnpm install --frozen-lockfile
+          pnpm build:static
+          mkdir -p ../server/web/dist
+          cp -R out/. ../server/web/dist/
+      - name: Test
+        run: go test ./...
+      - name: Generate Go platform matrix
+        id: matrix
+        run: |
+          matrix=$(go tool dist list | grep -Ev '^(aix/|dragonfly/|illumos/|ios/|js/|netbsd/|plan9/|solaris/|wasip1/|android/(386|amd64|arm)$|linux/(mips|mips64|mips64le|mipsle|ppc64)$|openbsd/(386|arm|ppc64|riscv64)$)' | jq -R -c 'split("/") | {goos:.[0],goarch:.[1]}' | jq -s -c .)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - name: Store embedded frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: embedded-frontend
+          path: server/web/dist
+          retention-days: 1
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-frontend
+          path: server/web/dist
+      - name: Build ZIP package
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          chmod +x scripts/build-release.sh
+          scripts/build-release.sh "${{ github.event.release.tag_name || inputs.version }}"
+      - name: Upload platform package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ideaops-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ideaops-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish ZIP assets to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*.zip

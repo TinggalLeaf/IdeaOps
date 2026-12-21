@@ -265,3 +265,39 @@ IdeaOps/
 ```
 
 ---
+
+## 📦 自动发布
+
+仓库使用两条 GitHub Actions 工作流：
+
+1. `.github/workflows/release-please.yml` 在 `main` 分支更新时运行 `googleapis/release-please-action@v4`，根据 Conventional Commits 自动创建或更新发布 PR。
+2. 发布 PR 合并后生成 Release，`.github/workflows/release.yml` 自动测试、构建并上传 ZIP。
+
+提交格式示例：
+
+```text
+feat: 添加项目仓库
+fix: 修正评论权限
+docs: 更新部署文档
+perf: 优化项目查询
+```
+
+发布构建通过 `go tool dist list` 生成目标，并排除当前 SQLite 驱动不支持的平台。已验证的 20 个目标为：
+
+- Android：ARM64。
+- macOS：AMD64、ARM64。
+- FreeBSD：386、AMD64、ARM、ARM64。
+- Linux：386、AMD64、ARM、ARM64、Loong64、PPC64LE、RISC-V、S390x。
+- OpenBSD：AMD64、ARM64。
+- Windows：386、AMD64、ARM64。
+
+AIX、DragonFly、Illumos、iOS、JS、NetBSD、Plan9、Solaris、WASIP1，以及 Android 其他架构、Linux MIPS/PPC64、OpenBSD 386/ARM/PPC64/RISC-V 因 `modernc.org/libc` 当前平台约束不纳入发布矩阵。
+
+每个 ZIP 包含：
+
+- 对应平台的 IdeaOps 可执行文件。
+- `.env.example`。
+- 完整源码与 Docker 构建文件。
+- README、开发指南、故障排查和文档图片。
+
+手动构建可在 Actions 的 **Build Release Assets** 工作流中点击 **Run workflow**，产物会保存在该次运行的 Artifacts 中。

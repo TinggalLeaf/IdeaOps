@@ -8,6 +8,7 @@ ideaops-web/tsconfig.tsbuildinfo
 server/web/dist/*
 !server/web/dist/.gitkeep
 bin/
+release-assets/
 *.log
 .env
 .env.*
