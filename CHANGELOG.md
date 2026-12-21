@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.1.0](https://github.com/TinggalLeaf/IdeaOps/compare/v1.0.3...v1.1.0) (2026-12-21)
+
+
+### Features
+
+* 外包交付主流程与六大交付管理模块 ([2795467](https://github.com/TinggalLeaf/IdeaOps/commit/2795467ab9069e1a8adf9b38a4f6e88926769ac0))
+* 新增设计阶段流程，设计文档与正式项目文档分离 ([b289f0c](https://github.com/TinggalLeaf/IdeaOps/commit/b289f0c4a0d054580212dbef1200013f6722de3c))
+* 登录图形验证码 ([811cbbc](https://github.com/TinggalLeaf/IdeaOps/commit/811cbbc402c0b0364065c460f72e81fdcbaedf63))
+
+
+### Bug Fixes
+
+* 删除项目时级联清理设计文档版本 ([2d2d946](https://github.com/TinggalLeaf/IdeaOps/commit/2d2d9467d62f90186a2713edaa059d7061516850))
+* 安全与缺陷排查修复 ([4b3db73](https://github.com/TinggalLeaf/IdeaOps/commit/4b3db73cdc68783f68c258d0e116431105fdd424))
+* 项目正文占位符换行转义失效 ([a6ef0a5](https://github.com/TinggalLeaf/IdeaOps/commit/a6ef0a5a030028ed2eed5b8dbca5d8188bb394af))
+
 ## 1.0.0 (2026-12-21)
 
 
