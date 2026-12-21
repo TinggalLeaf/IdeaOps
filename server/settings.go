@@ -40,6 +40,12 @@ func (s *Server) workspaceSettings() WorkspaceSettings {
 		DocumentIntervalMinutes: max(1, min(43200, interval)), UploadMaxMB: max(1, min(100, uploadMaxMB)),
 		SessionHours:             max(1, min(720, sessionHours)),
 		AllowMemberProjectCreate: s.setting("allow_member_project_create") == "1",
+		CaptchaEnabled:           s.setting("captcha_enabled") == "1",
+		CaptchaLength:            atoiClamp(s.setting("captcha_length"), 4, 4, 8),
+		CaptchaWidth:             atoiClamp(s.setting("captcha_width"), 240, 200, 400),
+		CaptchaHeight:            atoiClamp(s.setting("captcha_height"), 80, 60, 120),
+		CaptchaNoise:             atoiClamp(s.setting("captcha_noise"), 30, 0, 200),
+		CaptchaLines:             atoiClamp(s.setting("captcha_lines"), 14, 0, 14),
 	}
 }
 
@@ -58,12 +64,31 @@ func (s *Server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "文档间隔、上传大小或登录有效期超出允许范围")
 		return
 	}
+	if input.CaptchaLength < 4 || input.CaptchaLength > 8 || input.CaptchaWidth < 200 || input.CaptchaWidth > 400 || input.CaptchaHeight < 60 || input.CaptchaHeight > 120 || input.CaptchaNoise < 0 || input.CaptchaNoise > 200 {
+		writeError(w, http.StatusBadRequest, "验证码长度、尺寸或噪点数量超出允许范围")
+		return
+	}
+	for _, option := range []int{0, 2, 4, 8, 14} {
+		if input.CaptchaLines == option {
+			goto linesValid
+		}
+	}
+	writeError(w, http.StatusBadRequest, "无效的验证码干扰线选项")
+	return
+linesValid:
 	values := map[string]string{
-		"workspace_name": input.Name, "workspace_description": input.Description,
+		"workspace_name":              input.Name,
+		"workspace_description":       input.Description,
 		"document_interval_minutes":   strconv.Itoa(input.DocumentIntervalMinutes),
 		"upload_max_mb":               strconv.Itoa(input.UploadMaxMB),
 		"session_hours":               strconv.Itoa(input.SessionHours),
 		"allow_member_project_create": boolString(input.AllowMemberProjectCreate),
+		"captcha_enabled":             boolString(input.CaptchaEnabled),
+		"captcha_length":              strconv.Itoa(input.CaptchaLength),
+		"captcha_width":               strconv.Itoa(input.CaptchaWidth),
+		"captcha_height":              strconv.Itoa(input.CaptchaHeight),
+		"captcha_noise":               strconv.Itoa(input.CaptchaNoise),
+		"captcha_lines":               strconv.Itoa(input.CaptchaLines),
 	}
 	if err := s.putSettings(values); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

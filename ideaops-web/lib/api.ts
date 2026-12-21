@@ -33,10 +33,12 @@ import { getSession, type Session } from "./session";
 
 export class APIError extends Error {
   status: number;
+  payload?: Record<string, unknown> | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, payload?: Record<string, unknown> | null) {
     super(message);
     this.status = status;
+    this.payload = payload;
   }
 }
 
@@ -64,6 +66,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new APIError(
       payload?.error ?? `请求失败 (${response.status})`,
       response.status,
+      payload as Record<string, unknown> | null,
     );
   }
   if (response.status === 204) return undefined as T;
@@ -80,11 +83,20 @@ export type RequirementInput = {
 };
 
 export const api = {
-  async login(email: string, password: string) {
+  async login(
+    email: string,
+    password: string,
+    captchaId?: string,
+    captchaValue?: string,
+  ) {
     return request<Session>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, captchaId, captchaValue }),
     });
+  },
+
+  getCaptcha() {
+    return request<{ captchaId: string; image: string }>("/auth/captcha");
   },
 
   register(name: string, email: string, password: string) {

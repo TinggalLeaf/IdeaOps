@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 
 import { BrandMark, Icon } from "@/components/ideaops-ui";
 import { ThemeToggle } from "@/components/ideaops-shell";
-import { api } from "@/lib/api";
+import { APIError, api } from "@/lib/api";
 import { setSession } from "@/lib/session";
 
 const FEATURES = [
@@ -33,13 +33,24 @@ export default function LoginPage() {
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [captcha, setCaptcha] = useState<{
+    captchaId: string;
+    image: string;
+  } | null>(null);
+  const [captchaValue, setCaptchaValue] = useState("");
+
+  const refreshCaptcha = async () => {
+    setCaptchaValue("");
+    setCaptcha(await api.getCaptcha());
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
       !email.trim() ||
       !password.trim() ||
-      (mode === "register" && !name.trim())
+      (mode === "register" && !name.trim()) ||
+      (mode === "login" && captcha && !captchaValue.trim())
     ) {
       setError("请完整填写账号信息");
 
@@ -55,13 +66,28 @@ export default function LoginPage() {
     try {
       const session =
         mode === "login"
-          ? await api.login(email, password)
+          ? await api.login(email, password, captcha?.captchaId, captchaValue)
           : await api.register(name, email, password);
 
+      setCaptcha(null);
+      setCaptchaValue("");
       setSession(session);
       window.location.href = "/";
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "操作失败");
+      setError(
+        submitError instanceof Error ? submitError.message : "操作失败",
+      );
+      // 登录失败后：服务端可能要求下一次输入验证码；已展示的验证码均为一次性，需要换一张
+      if (mode === "login") {
+        if (
+          submitError instanceof APIError &&
+          submitError.payload?.captchaRequired === true
+        ) {
+          void refreshCaptcha().catch(() => undefined);
+        } else if (captcha) {
+          void refreshCaptcha().catch(() => undefined);
+        }
+      }
       setLoading(false);
     }
   };
@@ -175,6 +201,30 @@ export default function LoginPage() {
                 onChange={(event) => setConfirmation(event.target.value)}
               />
             </label>
+          ) : null}
+          {mode === "login" && captcha ? (
+            <div className="field">
+              <span>图形验证码</span>
+              <div className="captcha-input">
+                <input
+                  autoComplete="off"
+                  placeholder="输入图中字符"
+                  value={captchaValue}
+                  onChange={(event) => setCaptchaValue(event.target.value)}
+                />
+                <button
+                  aria-label="刷新验证码"
+                  className="captcha-image"
+                  title="看不清？点击换一张"
+                  type="button"
+                  onClick={() => void refreshCaptcha()}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img alt="图形验证码" src={captcha.image} />
+                </button>
+              </div>
+              <small>点击图片可换一张；区分大小写，已剔除 0/o、1/l 等易混淆字符。</small>
+            </div>
           ) : null}
           {error ? (
             <p className="field-error" role="alert">

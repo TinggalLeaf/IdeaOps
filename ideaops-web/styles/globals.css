@@ -9220,3 +9220,53 @@ select:focus {
 .delivery-form > .btn {
   justify-self: start;
 }
+
+/* 登录图形验证码：图片作为输入框内嵌后缀，一体式 */
+.captcha-input {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+
+.captcha-input:focus-within {
+  border-color: var(--text-1);
+}
+
+.captcha-input input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 11px;
+  border: 0;
+  background: transparent;
+}
+
+.captcha-input input:focus {
+  outline: none;
+}
+
+.captcha-image {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-left: 1px solid var(--hair);
+  border-radius: 0;
+  background: #fff;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.captcha-image:hover {
+  filter: brightness(0.96);
+}
+
+.captcha-image img {
+  display: block;
+  height: 40px;
+  width: auto;
+}

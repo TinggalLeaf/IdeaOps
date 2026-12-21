@@ -310,6 +310,12 @@ export type WorkspaceSettings = {
   uploadMaxMB: number;
   sessionHours: number;
   allowMemberProjectCreate: boolean;
+  captchaEnabled: boolean;
+  captchaLength: number;
+  captchaWidth: number;
+  captchaHeight: number;
+  captchaNoise: number;
+  captchaLines: number;
 };
 
 export type AISettings = {
