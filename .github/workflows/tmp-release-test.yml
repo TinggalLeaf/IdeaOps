@@ -1,0 +1,18 @@
+name: tmp release token test
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: probe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "== A: 为已存在 Release 的 tag 再建一次"
+          gh api -X POST repos/${{ github.repository }}/releases -f tag_name=v1.0.2 -f name=v1.0.2 -f body=dup 2>&1 | head -3
+          echo "== B: 为全新 tag 建 Release"
+          gh api -X POST repos/${{ github.repository }}/releases -f tag_name=v9.9.9-probe -f name=v9.9.9-probe -f body=probe -f target_commitish=${{ github.sha }} 2>&1 | head -3
