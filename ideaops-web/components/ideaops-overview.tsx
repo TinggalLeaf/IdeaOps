@@ -214,32 +214,31 @@ export function Overview({
         </div>
       ) : null}
 
-      <header className="screen-head">
+      <header className="screen-head overview-command">
         <div>
           <p className="kicker">工作台 / 实时总览</p>
-          <h1 className="screen-title">想法，正在成形。</h1>
+          <h1 className="screen-title">工程协作总览</h1>
           <p className="screen-intro">
-            从构思到交付，一屏看清每个项目的状态、结构与进展。
+            聚合项目流转、交付健康度、团队讨论与文档进展。
           </p>
         </div>
-        {canCreate ? (
-          <button className="btn btn-primary" type="button" onClick={onCreate}>
-            <Icon name="plus" size={16} />
-            新建想法
-          </button>
-        ) : null}
+        <div className="overview-command-actions">
+          <span className="overview-live"><i />实时数据 · {unread} 条未读</span>
+          {canCreate ? (
+            <button className="btn btn-primary" type="button" onClick={onCreate}>
+              <Icon name="plus" size={16} />
+              新建想法
+            </button>
+          ) : null}
+        </div>
       </header>
 
-      <div className="overview-grid">
-        <div className="overview-col overview-left">
-          <Panel icon="activity" subtitle="当前工作区实时概况" title="核心指标">
-            <div className="kpi-grid">
-              {tiles.map((tile) => (
-                <KpiTile key={tile.label} {...tile} />
-              ))}
-            </div>
-          </Panel>
+      <div className="overview-dashboard">
+        <section className="overview-kpis" aria-label="核心指标">
+          {tiles.map((tile) => <KpiTile key={tile.label} {...tile} />)}
+        </section>
 
+        <div className="overview-pipeline-panel">
           <Panel
             icon="layers"
             subtitle="项目在五个阶段中的分布"
@@ -271,33 +270,9 @@ export function Overview({
               onSelect={() => onNavigate("board")}
             />
           </Panel>
-
-          <Panel
-            className="panel-grow"
-            icon="users"
-            subtitle="每位成员参与的项目数"
-            table={
-              <DataTable
-                caption="成员参与与负责的项目数"
-                columns={[
-                  { key: "member", label: "成员" },
-                  { key: "joined", label: "参与", numeric: true },
-                  { key: "owned", label: "负责", numeric: true },
-                ]}
-                rows={members.map((item) => ({
-                  member: item.label,
-                  joined: item.value,
-                  owned: item.owned,
-                }))}
-              />
-            }
-            title="团队参与度"
-          >
-            <RankedBars emptyLabel="暂无成员" items={members} unit="个项目" />
-          </Panel>
         </div>
 
-        <div className="overview-col overview-main">
+        <div className="overview-health-panel">
           <Panel
             icon="target"
             subtitle="AI 可行性评分 · 满分 100"
@@ -322,15 +297,14 @@ export function Overview({
             <div className="health">
               <div className="hero">
                 <span className="hero-label">平均 AI 评分</span>
-                {metrics.avgScore === null ? (
-                  <strong className="hero-value">--</strong>
-                ) : (
-                  <AnimatedNumber
-                    className="hero-value"
-                    value={metrics.avgScore}
-                  />
-                )}
-                <span className="hero-unit">/ 100</span>
+                <div className="overview-score-line">
+                  {metrics.avgScore === null ? (
+                    <strong className="hero-value">--</strong>
+                  ) : (
+                    <AnimatedNumber className="hero-value" value={metrics.avgScore} />
+                  )}
+                  <span className="hero-unit">/ 100</span>
+                </div>
                 <Meter label="平均 AI 评分" value={metrics.avgScore ?? 0} />
                 <span className="hero-note">
                   {metrics.scoredCount
@@ -350,7 +324,9 @@ export function Overview({
               </div>
             </div>
           </Panel>
+        </div>
 
+        <div className="overview-projects-panel">
           <Panel
             bodyClassName="lanes-body"
             className="panel-grow"
@@ -362,15 +338,11 @@ export function Overview({
           </Panel>
         </div>
 
-        <div className="overview-col overview-right">
+        <aside className="overview-activity-col">
           <Panel
             action={
               unread > 0 ? (
-                <button
-                  className="link-button"
-                  type="button"
-                  onClick={onMarkRead}
-                >
+                <button className="link-button" type="button" onClick={onMarkRead}>
                   全部已读
                 </button>
               ) : null
@@ -387,15 +359,10 @@ export function Overview({
                 {state.notifications.slice(0, 8).map((notification) => (
                   <li
                     key={notification.id}
-                    className={
-                      notification.read ? "feed-item" : "feed-item unread"
-                    }
+                    className={notification.read ? "feed-item" : "feed-item unread"}
                   >
                     <span className={`feed-icon feed-${notification.type}`}>
-                      <Icon
-                        name={NOTIFICATION_ICON[notification.type] ?? "bell"}
-                        size={15}
-                      />
+                      <Icon name={NOTIFICATION_ICON[notification.type] ?? "bell"} size={15} />
                     </span>
                     {notification.projectId ? (
                       <button
@@ -420,38 +387,7 @@ export function Overview({
             )}
           </Panel>
 
-          <Panel
-            icon="tag"
-            subtitle="标签覆盖的项目数"
-            table={
-              <DataTable
-                caption="标签覆盖的项目数"
-                columns={[
-                  { key: "tag", label: "标签" },
-                  { key: "count", label: "项目数", numeric: true },
-                ]}
-                rows={tags.map((item) => ({
-                  tag: item.label,
-                  count: item.value,
-                }))}
-              />
-            }
-            title="标签热度"
-          >
-            <RankedBars
-              emptyLabel="暂无标签"
-              items={tags}
-              total={metrics.total}
-              unit="个项目"
-            />
-          </Panel>
-
-          <Panel
-            icon="spark"
-            subtitle="基于当前数据的行动建议"
-            title="AI 洞察"
-            tone="dark"
-          >
+          <Panel icon="spark" subtitle="基于当前数据的行动建议" title="AI 洞察" tone="dark">
             <ul className="insight-list">
               {insights.map((insight) => (
                 <li key={insight.key}>
@@ -462,11 +398,7 @@ export function Overview({
                     <strong>{insight.title}</strong>
                     <p>{insight.body}</p>
                     {insight.projectId ? (
-                      <button
-                        className="link-button"
-                        type="button"
-                        onClick={() => onSelect(insight.projectId!)}
-                      >
+                      <button className="link-button" type="button" onClick={() => onSelect(insight.projectId!)}>
                         查看项目 <Icon name="arrow" size={13} />
                       </button>
                     ) : null}
@@ -474,6 +406,51 @@ export function Overview({
                 </li>
               ))}
             </ul>
+          </Panel>
+        </aside>
+
+        <div className="overview-team-panel">
+          <Panel
+            icon="users"
+            subtitle="每位成员参与的项目数"
+            table={
+              <DataTable
+                caption="成员参与与负责的项目数"
+                columns={[
+                  { key: "member", label: "成员" },
+                  { key: "joined", label: "参与", numeric: true },
+                  { key: "owned", label: "负责", numeric: true },
+                ]}
+                rows={members.map((item) => ({
+                  member: item.label,
+                  joined: item.value,
+                  owned: item.owned,
+                }))}
+              />
+            }
+            title="团队参与度"
+          >
+            <RankedBars emptyLabel="暂无成员" items={members} unit="个项目" />
+          </Panel>
+        </div>
+
+        <div className="overview-tags-panel">
+          <Panel
+            icon="tag"
+            subtitle="标签覆盖的项目数"
+            table={
+              <DataTable
+                caption="标签覆盖的项目数"
+                columns={[
+                  { key: "tag", label: "标签" },
+                  { key: "count", label: "项目数", numeric: true },
+                ]}
+                rows={tags.map((item) => ({ tag: item.label, count: item.value }))}
+              />
+            }
+            title="标签热度"
+          >
+            <RankedBars emptyLabel="暂无标签" items={tags} total={metrics.total} unit="个项目" />
           </Panel>
         </div>
       </div>

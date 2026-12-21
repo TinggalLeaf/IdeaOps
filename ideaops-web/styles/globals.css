@@ -8221,3 +8221,248 @@ select:focus {
     justify-content: flex-end;
   }
 }
+
+
+/* 工程驾驶舱总览 */
+.overview-command {
+  align-items: center;
+  padding: 2px 0 4px;
+}
+
+.overview-command .screen-title {
+  margin-bottom: 6px;
+  font-family: var(--font-sans);
+  font-size: clamp(30px, 3vw, 42px);
+  font-weight: 650;
+  letter-spacing: -.035em;
+}
+
+.overview-command .screen-intro {
+  font-size: 14px;
+}
+
+.overview-command-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.overview-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.overview-live i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 12%, transparent);
+}
+
+.overview-dashboard {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.overview-kpis {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.overview-kpis .kpi {
+  min-width: 0;
+  min-height: 112px;
+  padding: 13px 14px 12px;
+  border-top: 2px solid var(--border-strong);
+  border-radius: 7px;
+}
+
+.overview-kpis .kpi-value {
+  margin-top: 6px;
+  font-size: 30px;
+}
+
+.overview-kpis .kpi-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-pipeline-panel {
+  grid-column: 1 / 9;
+}
+
+.overview-health-panel {
+  grid-column: 9 / 13;
+}
+
+.overview-projects-panel {
+  grid-column: 1 / 9;
+  min-height: 480px;
+}
+
+.overview-activity-col {
+  display: flex;
+  grid-column: 9 / 13;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.overview-team-panel {
+  grid-column: 1 / 9;
+}
+
+.overview-tags-panel {
+  grid-column: 9 / 13;
+}
+
+.overview-health-panel .health {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.overview-health-panel .hero {
+  padding: 2px 0 0;
+}
+
+.overview-score-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.overview-score-line .hero-value {
+  font-size: 52px;
+}
+
+.overview-health-panel .health-bars {
+  max-height: 230px;
+  overflow-y: auto;
+}
+
+.overview-projects-panel .lanes {
+  grid-template-columns: repeat(5, minmax(170px, 1fr));
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.overview-projects-panel .lane {
+  min-height: 400px;
+}
+
+.overview-activity-col .feed-list {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.overview-team-panel .ranked-list,
+.overview-tags-panel .ranked-list {
+  min-height: 120px;
+}
+
+@media (min-width: 1600px) {
+  .overview-dashboard {
+    gap: 18px;
+  }
+
+  .overview-kpis {
+    gap: 14px;
+  }
+
+  .overview-projects-panel {
+    min-height: 540px;
+  }
+}
+
+@media (max-width: 1280px) {
+  .overview-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .overview-pipeline-panel {
+    grid-column: 1 / -1;
+  }
+
+  .overview-health-panel {
+    grid-column: 1 / 7;
+  }
+
+  .overview-activity-col {
+    grid-column: 7 / 13;
+  }
+
+  .overview-projects-panel {
+    grid-column: 1 / -1;
+    min-height: 440px;
+  }
+
+  .overview-team-panel {
+    grid-column: 1 / 7;
+  }
+
+  .overview-tags-panel {
+    grid-column: 7 / 13;
+  }
+}
+
+@media (max-width: 900px) {
+  .overview-command {
+    align-items: flex-start;
+  }
+
+  .overview-command-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .overview-health-panel,
+  .overview-activity-col,
+  .overview-team-panel,
+  .overview-tags-panel {
+    grid-column: 1 / -1;
+  }
+
+  .overview-projects-panel .lanes {
+    grid-template-columns: repeat(5, minmax(210px, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .overview-dashboard {
+    gap: 12px;
+  }
+
+  .overview-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .overview-kpis .kpi {
+    min-height: 104px;
+    padding: 11px;
+  }
+
+  .overview-kpis .kpi-value {
+    font-size: 26px;
+  }
+
+  .overview-command-actions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .overview-projects-panel {
+    min-height: 420px;
+  }
+}
